@@ -466,8 +466,11 @@ jobs:
             grep -E '^CONFIG_LOCALVERSION|^# CONFIG_LOCALVERSION_AUTO' "$O/include/config/auto.conf" || true
             exit 1
           fi
-          if ! grep -qxF '# CONFIG_LOCALVERSION_AUTO is not set' "$O/include/config/auto.conf"; then
+          # kconfig omits disabled booleans from auto.conf (kconfig_print_symbol
+          # with skip_unset), so "no CONFIG_LOCALVERSION_AUTO line" == disabled.
+          if grep -q '^CONFIG_LOCALVERSION_AUTO=' "$O/include/config/auto.conf"; then
             echo "::error::LOCALVERSION_AUTO is still enabled in auto.conf"
+            grep '^CONFIG_LOCALVERSION_AUTO=' "$O/include/config/auto.conf" || true
             exit 1
           fi
 
