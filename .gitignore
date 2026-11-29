@@ -1,0 +1,7 @@
+# local reference files (not part of the CI repo)
+/build.yml
+/build_kernel.sh
+/.config
+/out/
+/ak3/
+*.zip
