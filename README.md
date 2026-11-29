@@ -50,6 +50,7 @@ gh release upload stock-boot boot.img -R Hryniuk1/sm8450-kernel-build --clobber
 | `lto` | `full` | `full` — как в стоке: полная очистка диска + swap 25 ГБ. `thin` — легче: без очистки диска и без swap (на раннере и так ~90 ГБ свободно). |
 | `kernel_version` | `auto` | `auto` — взять vermagic из `boot.img`. Можно вписать строку вручную (как `uname -r`); она обязана начинаться с базовой версии `Makefile` (`5.10.269-`). Длина — до 64 символов. |
 | `kernel_ref` | `lineage-24.0/latest` | Источник ядра. Формат `<ветка>/<ref>`: `latest` — HEAD ветки, хеш — конкретный коммит. Например `lineage-24.0/latest` или `lineage-24.0/2bf2b19f15c0`. Можно указать просто ветку (`lineage-24.0`) или просто SHA (полный или короткий). |
+| `enable_root` | `true` | Интегрировать закреплённый root-стек: KernelSU-Next + SUSFS + NoMount + Droidspaces. `false` — собрать обычный `Image` без root-компонентов. |
 
 `latest` разворачивается в конкретный коммит в момент запуска, и этот SHA пишется в summary прогона —
 так потом видно, из какого именно кода собрано ядро. Короткий SHA тоже работает: workflow сам
@@ -58,6 +59,58 @@ gh release upload stock-boot boot.img -R Hryniuk1/sm8450-kernel-build --clobber
 `kernel_version` и `kernel_ref` независимы: первое — строка vermagic для совместимости со стоковыми
 vendor-модулями, второе — из какого кода собирать. При сборке `latest` код может быть новее стока,
 поэтому шанс несовпадения CRC экспортируемых символов выше, чем при пине на конкретный коммит.
+
+## Root-стек (KernelSU-Next + SUSFS + NoMount + Droidspaces)
+
+При `enable_root = true` (по умолчанию) в ядро интегрируются закреплённые компоненты:
+
+| Компонент | Источник | Пин |
+|---|---|---|
+| KernelSU-Next | `KernelSU-Next/KernelSU-Next`, ветка `dev` | `51b6423` (`v3.4.2`, kernel version `33749`) |
+| SUSFS | `susfs4ksu`, ветка `gki-android12-5.10` | `6205b1e` (`v2.4.0`) |
+| Fix/extra патчи | `WildKernels/kernel_patches` | `70c394f` |
+| NoMount | `maxsteeel/nomount`, ветка `dev` | `6849f00` |
+| Droidspaces | `kernel_patches/common/droidspaces` | набор для `sm8450/sm8475` + `android12-5.10` |
+
+Коммиты закреплены в `env:` workflow. Это сделано намеренно: WildKernels тоже держит
+проверенные пины под каждый компонент и парные fix-патчи, а не «main на момент сборки».
+
+### Зачем нужны fix-патчи WildKernels
+
+SUSFS `v2.4.0` писался под более старый KernelSU-Next. На официальном `dev` патч
+`10_enable_susfs_for_ksu.patch` даёт 8 отклонённых ханков: `init.c`, `kernel_umount.c`,
+`sucompat.c`, `setuid_hook.c`, `Kbuild`, `rules.c`, `dispatch.c`, `supercall.c`.
+Для каждого в `next/susfs_fix_patches/v2.4.0/` есть парный `fix_*.patch`, плюс
+`overwrite_hook_mode.patch` и `ksu_toolkit.patch`. Без них дерево не собирается или
+теряет функциональность SUSFS.
+
+Патч `50_add_susfs_in_gki-android12-5.10.patch` применяется чисто (`--fuzz=0`).
+Отдельный `fix_50` для 5.10 не нужен: он существует только для `android16-6.12`.
+
+### Droidspaces
+
+Для `sm8450`/`sm8475` + `android12-5.10` WildKernels применяет ровно три патча:
+
+- `fix_sysvipc_kabi_bypass_a16-6.12_below.patch` — `SYSVIPC` без поломки CRC модулей;
+- `fix_abi_padding_for_posix_mqueue.patch` — сохраняет layout `user_struct` при `POSIX_MQUEUE`;
+- `0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch` — паника `oplus_bsp_midas`.
+
+### NoMount
+
+NoMount встраивается в ядро (`CONFIG_NOMOUNT=y`, `fs/nomount`), а не собирается как LKM.
+Для userspace нужен метамодуль NoMount той же версии — он ставится отдельно и в
+AnyKernel3 не входит.
+
+### Менеджер KernelSU
+
+Ядро сообщает версию `33749` (`v3.4.2`). Ставь APK KernelSU-Next `v3.4.2` с официального
+релиза: другая версия менеджера может отказаться работать с этим ядром.
+
+### Конфиг
+
+`root/config.fragment` добавляется к стоковому `.config` перед `olddefconfig`.
+После `syncconfig` workflow проверяет, что ключевые `CONFIG_*=y` не потерялись, иначе
+падает. База (vermagic и `.config`) по-прежнему берётся из стокового `boot.img`.
 
 ## Артефакты
 

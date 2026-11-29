@@ -26,6 +26,12 @@ on:
         required: true
         default: "lineage-24.0/latest"
 
+      enable_root:
+        type: boolean
+        description: "Integrate pinned KernelSU-Next + SUSFS + NoMount + Droidspaces. Off = stock-like Image."
+        required: true
+        default: true
+
 permissions:
   contents: read
 
@@ -35,6 +41,18 @@ env:
   DEVICETREES_REPO: realme-GT-Neo5-Development/android_kernel_oneplus_sm8450-devicetrees
   KERNEL_BRANCH: lineage-24.0
   CLANG_TARBALL: "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android17-release/clang-r596125.tar.gz"
+
+  # Pinned root stack. Every component is fetched at these exact commits and
+  # the SUSFS fix patches come from the matching kernel_patches pin, mirroring
+  # how WildKernels pairs verified component commits with their fix patches.
+  KSU_NEXT_REPO: KernelSU-Next/KernelSU-Next
+  KSU_NEXT_COMMIT: 51b64237876f75905a448c64fdf7ee9079e08bf1
+  SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu.git
+  SUSFS_COMMIT: 6205b1e5c24710b3b07505a2e6984dbba7dcf6a6
+  KERNEL_PATCHES_REPO: WildKernels/kernel_patches
+  KERNEL_PATCHES_COMMIT: 70c394f16d82b0f85a4f07617630d82dde6d203c
+  NOMOUNT_REPO: maxsteeel/nomount
+  NOMOUNT_COMMIT: 6849f00a342b80338fb4398765f75f014dbcd557
 
 jobs:
   build:
@@ -52,6 +70,7 @@ jobs:
             echo "| LTO | \`${{ inputs.lto }}\` |"
             echo "| kernel_version | \`${{ inputs.kernel_version }}\` |"
             echo "| kernel_ref | \`${{ inputs.kernel_ref }}\` |"
+            echo "| enable_root | \`${{ inputs.enable_root }}\` |"
             echo "| Free disk | $(df --output=avail -BG / | tail -1 | tr -dc '0-9')G |"
             echo ""
             echo "> $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
@@ -248,9 +267,151 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential bc bison flex libssl-dev libelf-dev \
-            python3 zip unzip curl git time
+            python3 zip unzip curl git patch time
           make --version | head -1
           python3 --version
+
+      - name: Integrate root stack
+        if: inputs.enable_root
+        run: |
+          set -euo pipefail
+          K="$PWD/kernel"
+          WORK="$PWD/root-src"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+
+          fetch_pinned() { # <repo-url> <dest> <commit>
+            git init -q "$2"
+            git -C "$2" remote add origin "$1"
+            git -C "$2" fetch --depth=1 -q origin "$3"
+            git -C "$2" checkout -q FETCH_HEAD
+            test "$(git -C "$2" rev-parse HEAD)" = "$3" \
+              || { echo "::error::$2 is not at pinned commit $3"; exit 1; }
+          }
+
+          # KernelSU-Next derives its version from `git rev-list --count HEAD`
+          # (30000 + count), so it needs full commit history. A shallow clone
+          # would report version 30001. blob:none keeps the download small.
+          git clone --filter=blob:none --no-checkout -q \
+            "https://github.com/${KSU_NEXT_REPO}.git" "$K/KernelSU-Next"
+          git -C "$K/KernelSU-Next" checkout -q "$KSU_NEXT_COMMIT"
+          test "$(git -C "$K/KernelSU-Next" rev-parse HEAD)" = "$KSU_NEXT_COMMIT" \
+            || { echo "::error::KernelSU-Next is not at the pinned commit"; exit 1; }
+
+          # NoMount also reports a git commit count; keep its history too.
+          git clone --filter=blob:none -q \
+            "https://github.com/${NOMOUNT_REPO}.git" "$K/NoMount"
+          git -C "$K/NoMount" checkout -q "$NOMOUNT_COMMIT"
+          test "$(git -C "$K/NoMount" rev-parse HEAD)" = "$NOMOUNT_COMMIT" \
+            || { echo "::error::NoMount is not at the pinned commit"; exit 1; }
+
+          fetch_pinned "$SUSFS_REPO" "$WORK/susfs4ksu" "$SUSFS_COMMIT"
+          fetch_pinned "https://github.com/${KERNEL_PATCHES_REPO}.git" \
+            "$WORK/kernel_patches" "$KERNEL_PATCHES_COMMIT"
+
+          SUSFS="$WORK/susfs4ksu"
+          KP="$WORK/kernel_patches"
+
+          # ---- 1. SUSFS kernel-side patch (gki-android12-5.10) ----
+          cp "$SUSFS"/kernel_patches/fs/* "$K/fs/"
+          cp "$SUSFS"/kernel_patches/include/linux/* "$K/include/linux/"
+          patch -d "$K" -p1 --forward --batch --fuzz=0 \
+            < "$SUSFS/kernel_patches/50_add_susfs_in_gki-android12-5.10.patch"
+          susfs_version="$(sed -n 's/^#define SUSFS_VERSION "\(.*\)"/\1/p' \
+            "$K/include/linux/susfs.h")"
+          test -n "$susfs_version" \
+            || { echo "::error::cannot read SUSFS_VERSION"; exit 1; }
+          echo "SUSFS $susfs_version"
+
+          # ---- 2. Droidspaces patches (OnePlus SM8450/SM8475, android12-5.10) ----
+          droidspaces_patches=(
+            fix_sysvipc_kabi_bypass_a16-6.12_below.patch
+            fix_abi_padding_for_posix_mqueue.patch
+            0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch
+          )
+          for p in "${droidspaces_patches[@]}"; do
+            patch -d "$K" -p1 --forward --batch --fuzz=0 \
+              < "$KP/common/droidspaces/$p"
+            echo "droidspaces: $p"
+          done
+
+          # ---- 3. KernelSU-Next + SUSFS glue ----
+          # SUSFS v2.4.0 was written against an older KSU-Next tree. The
+          # official `dev` tip rejects a known set of hunks, and kernel_patches
+          # ships exactly one fix per rejected file for the matching version.
+          (
+            cd "$K/KernelSU-Next"
+            patch -p1 --forward --batch \
+              < "$SUSFS/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" || true
+            for rej in $(find kernel -name '*.rej' -printf '%f\n' \
+                         | sed 's/\.rej$//' | sort -u); do
+              fix="$KP/next/susfs_fix_patches/$susfs_version/fix_$rej.patch"
+              test -f "$fix" \
+                || { echo "::error::no SUSFS fix patch for $rej"; exit 1; }
+              patch -p1 --forward --batch < "$fix"
+              echo "susfs fix: $rej"
+            done
+            for extra in overwrite_hook_mode.patch ksu_toolkit.patch; do
+              patch -p1 --forward --batch \
+                < "$KP/next/susfs_fix_patches/$susfs_version/$extra"
+              echo "susfs extra: $extra"
+            done
+          )
+
+          # No rejects/backups may survive into the build.
+          find "$K" \( -name '*.rej' -o -name '*.orig' \) -delete
+          test -z "$(find "$K" \( -name '*.rej' -o -name '*.orig' \) -print -quit)" \
+            || { echo "::error::patch rejects remain"; exit 1; }
+
+          # ---- 4. wire KernelSU-Next into the tree ----
+          ln -sfn ../KernelSU-Next/kernel "$K/drivers/kernelsu"
+          test -f "$K/drivers/kernelsu/Kbuild" \
+            || { echo "::error::drivers/kernelsu symlink is broken"; exit 1; }
+          grep -q 'obj-$(CONFIG_KSU) += kernelsu/' "$K/drivers/Makefile" \
+            || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$K/drivers/Makefile"
+          if ! grep -q 'source "drivers/kernelsu/Kconfig"' "$K/drivers/Kconfig"; then
+            awk '
+              /^endmenu/ { last = NR }
+              { line[NR] = $0 }
+              END {
+                for (i = 1; i <= NR; i++) {
+                  if (i == last) print "source \"drivers/kernelsu/Kconfig\""
+                  print line[i]
+                }
+              }
+            ' "$K/drivers/Kconfig" > "$K/drivers/Kconfig.tmp"
+            mv "$K/drivers/Kconfig.tmp" "$K/drivers/Kconfig"
+          fi
+
+          # ---- 5. wire NoMount into the tree (in-kernel, not an LKM) ----
+          ln -sfn ../NoMount/kernel/src "$K/fs/nomount"
+          test -f "$K/fs/nomount/nomount.c" \
+            || { echo "::error::fs/nomount symlink is broken"; exit 1; }
+          grep -q 'CONFIG_NOMOUNT' "$K/fs/Makefile" \
+            || printf '\nobj-$(CONFIG_NOMOUNT) += nomount/\n' >> "$K/fs/Makefile"
+          if ! grep -q 'source "fs/nomount/Kconfig"' "$K/fs/Kconfig"; then
+            awk '
+              /^endmenu/ { last = NR }
+              { line[NR] = $0 }
+              END {
+                for (i = 1; i <= NR; i++) {
+                  if (i == last) print "source \"fs/nomount/Kconfig\""
+                  print line[i]
+                }
+              }
+            ' "$K/fs/Kconfig" > "$K/fs/Kconfig.tmp"
+            mv "$K/fs/Kconfig.tmp" "$K/fs/Kconfig"
+          fi
+
+          # ---- 6. record versions for the summary ----
+          ksu_count="$(git -C "$K/KernelSU-Next" rev-list --count HEAD)"
+          echo "KSU_VERSION=$((30000 + ksu_count))" >> "$GITHUB_ENV"
+          echo "KSU_TAG=$(git -C "$K/KernelSU-Next" describe --tags --abbrev=0 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
+          echo "SUSFS_VERSION=$susfs_version" >> "$GITHUB_ENV"
+          echo "NOMOUNT_VERSION=$(git -C "$K/NoMount" rev-list --count HEAD)" >> "$GITHUB_ENV"
+          echo "DROIDSPACES_PATCHES=${droidspaces_patches[*]}" >> "$GITHUB_ENV"
+
+          echo "root stack integrated: KSU-Next ${KSU_NEXT_COMMIT}, SUSFS ${susfs_version}, NoMount ${NOMOUNT_COMMIT}"
 
       - name: Restore clang tarball
         id: clang-cache
@@ -426,6 +587,14 @@ jobs:
             want="$stock_ver"
           fi
 
+          # ---- root stack options -------------------------------------
+          # Appended to the stock/boot.img config, then normalized by
+          # olddefconfig below. Never replaces the stock base config.
+          if [ "${{ inputs.enable_root }}" = "true" ]; then
+            cat root/config.fragment >> "$O/.config"
+            echo "root stack config: root/config.fragment"
+          fi
+
           "${MAKE[@]}" olddefconfig
 
           # base is just VERSION.PATCHLEVEL.SUBLEVEL, without localversion
@@ -483,6 +652,32 @@ jobs:
             echo "::error::LOCALVERSION_AUTO is still enabled in auto.conf"
             grep '^CONFIG_LOCALVERSION_AUTO=' "$O/include/config/auto.conf" || true
             exit 1
+          fi
+
+          # ---- verify the root stack survived kconfig ------------------
+          if [ "${{ inputs.enable_root }}" = "true" ]; then
+            missing=()
+            for sym in \
+              CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_KSU_SUSFS_SUS_PATH \
+              CONFIG_KSU_SUSFS_SUS_MOUNT CONFIG_KSU_SUSFS_SUS_KSTAT \
+              CONFIG_KSU_SUSFS_SPOOF_UNAME CONFIG_KSU_SUSFS_ENABLE_LOG \
+              CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+              CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+              CONFIG_KSU_SUSFS_OPEN_REDIRECT CONFIG_KSU_SUSFS_SUS_MAP \
+              CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER \
+              CONFIG_NOMOUNT CONFIG_SYSVIPC CONFIG_POSIX_MQUEUE \
+              CONFIG_IPC_NS CONFIG_PID_NS CONFIG_USER_NS \
+              CONFIG_DEVTMPFS CONFIG_OVERLAY_FS CONFIG_TMPFS_XATTR \
+              CONFIG_TMPFS_POSIX_ACL CONFIG_MACVLAN CONFIG_IP_SET \
+              CONFIG_NETFILTER_XT_MATCH_ADDRTYPE CONFIG_IP6_NF_NAT \
+              CONFIG_IP6_NF_TARGET_MASQUERADE; do
+              grep -qx "$sym=y" "$O/.config" || missing+=("$sym")
+            done
+            if [ "${#missing[@]}" -ne 0 ]; then
+              echo "::error::root stack options were dropped: ${missing[*]}"
+              exit 1
+            fi
+            echo "root stack config verified"
           fi
 
           echo "$rel" > "$O/.kernelrelease"
@@ -543,6 +738,12 @@ jobs:
             echo "- vermagic: \`$vermagic\`"
             echo "- LTO: \`${{ inputs.lto }}\`"
             echo "- Image size: \`$(du -h out/Image | cut -f1)\`"
+            if [ -n "${KSU_VERSION:-}" ]; then
+              echo "- KernelSU-Next: \`${KSU_TAG:-unknown}\` (version \`${KSU_VERSION}\`)"
+              echo "- SUSFS: \`${SUSFS_VERSION:-unknown}\`"
+              echo "- NoMount: \`${NOMOUNT_COMMIT:0:12}\` (build \`${NOMOUNT_VERSION:-?}\`)"
+              echo "- Droidspaces patches: \`${DROIDSPACES_PATCHES:-none}\`"
+            fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Package AnyKernel3
