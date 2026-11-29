@@ -22,9 +22,9 @@ on:
 
       kernel_ref:
         type: string
-        description: "Kernel commit/branch to build (pinned for reproducibility)"
+        description: "Kernel source: <branch>/latest or <branch>/<commit> (e.g. lineage-24.0/latest)"
         required: true
-        default: "2bf2b19f15c08fe43b25401408b529d265ae6842"
+        default: "lineage-24.0/latest"
 
 permissions:
   contents: read
@@ -54,6 +54,57 @@ jobs:
             echo "| kernel_ref | \`${{ inputs.kernel_ref }}\` |"
             echo ""
             echo "> $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Parse kernel ref
+        id: kernel_ref
+        env:
+          KERNEL_REF_INPUT: ${{ inputs.kernel_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          input="$(echo "$KERNEL_REF_INPUT" | tr -d '[:space:]')"
+          input="${input#/}"
+          input="${input%/}"
+          if [[ "$input" == */* ]]; then
+            branch="${input%/*}"
+            ref="${input##*/}"
+          elif [[ "$input" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            branch="${KERNEL_BRANCH}"
+            ref="$input"
+          else
+            branch="$input"
+            ref="latest"
+          fi
+          if [ -z "$branch" ] || [ -z "$ref" ]; then
+            echo "::error::Invalid kernel_ref '$KERNEL_REF_INPUT'. Use <branch>/latest or <branch>/<commit>."
+            exit 1
+          fi
+
+          # actions/checkout only accepts a ref name or a full 40-char SHA, so
+          # resolve branches, tags and short SHAs to a full commit SHA.
+          if [ "$ref" = "latest" ]; then
+            lookup="$branch"
+          else
+            lookup="$ref"
+          fi
+          resolved="$(gh api "repos/$KERNEL_REPO/commits/$lookup" --jq .sha 2>/dev/null || true)"
+          if ! [[ "$resolved" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Cannot resolve '$lookup' in $KERNEL_REPO (no such branch/tag/commit?)"
+            exit 1
+          fi
+          checkout_ref="$resolved"
+
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "checkout_ref=$checkout_ref" >> "$GITHUB_OUTPUT"
+          echo "Parsed kernel_ref: branch=$branch ref=$ref -> commit=$checkout_ref"
+          {
+            echo ""
+            echo "### Source"
+            echo ""
+            echo "- branch: \`$branch\`"
+            echo "- requested: \`$ref\`"
+            echo "- commit: \`$checkout_ref\`"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Disk space before cleanup
@@ -126,7 +177,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ env.KERNEL_REPO }}
-          ref: ${{ inputs.kernel_ref }}
+          ref: ${{ steps.kernel_ref.outputs.checkout_ref }}
           path: kernel
           fetch-depth: 1
           persist-credentials: false
@@ -135,7 +186,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ env.MODULES_REPO }}
-          ref: ${{ env.KERNEL_BRANCH }}
+          ref: ${{ steps.kernel_ref.outputs.branch }}
           path: sm8450-modules-oplus
           fetch-depth: 1
           persist-credentials: false
@@ -144,7 +195,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ env.DEVICETREES_REPO }}
-          ref: ${{ env.KERNEL_BRANCH }}
+          ref: ${{ steps.kernel_ref.outputs.branch }}
           path: sm8450-devicetrees
           fetch-depth: 1
           persist-credentials: false
