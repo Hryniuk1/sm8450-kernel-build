@@ -252,8 +252,9 @@ jobs:
           make --version | head -1
           python3 --version
 
-      - name: Cache clang tarball
-        uses: actions/cache@v4
+      - name: Restore clang tarball
+        id: clang-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/clang-cache
           key: clang-r596125-tarball-v1
@@ -301,6 +302,16 @@ jobs:
           test -f "$resource_dir/stdarg.h" \
             || { echo "::error::clang resource headers missing ($resource_dir)"; exit 1; }
           df -h /
+
+      # Save right away, not in a post-step: a later build failure must not
+      # throw away a freshly downloaded 1 GB tarball.
+      - name: Save clang tarball
+        if: always() && steps.clang-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/clang-cache
+          key: clang-r596125-tarball-v1
 
       - name: Create swapfile (full LTO only)
         if: inputs.lto == 'full'
