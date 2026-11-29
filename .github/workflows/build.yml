@@ -516,26 +516,31 @@ jobs:
           cp -f "$IMG" out/Image
 
           want="$(cat out/.kernelrelease)"
-          got="$(strings -a out/Image | grep -m1 '^Linux version ' | awk '{print $3}' || true)"
+          # The image also contains the format string "Linux version %s (%s)",
+          # so match the full banner prefix: "Linux version <ver> (".
+          banner="$(strings -a out/Image | grep -m1 -F "Linux version $want (" || true)"
+          vermagic="$(strings -a out/Image | grep -m1 -F "$want SMP preempt mod_unload" || true)"
           echo "expected: $want"
-          echo "in Image: $got"
-          if [ -z "$got" ]; then
-            echo "::error::Cannot find the version banner in Image"
+          if [ -z "$banner" ]; then
+            echo "::error::Cannot find 'Linux version $want (' banner in Image"
+            strings -a out/Image | grep -a '^Linux version ' | head -n3 || true
             exit 1
           fi
-          if [ "$got" != "$want" ]; then
-            echo "::error::Image banner version '$got' != expected '$want'"
+          if [ -z "$vermagic" ]; then
+            echo "::error::Cannot find vermagic '$want SMP preempt mod_unload' in Image"
+            strings -a out/Image | grep -a ' SMP preempt mod_unload' | head -n3 || true
             exit 1
           fi
+          echo "banner:   $banner"
+          echo "vermagic: $vermagic"
 
           file out/Image
           ls -lh out/Image
-          strings -a out/Image | grep -m1 ' SMP preempt mod_unload' || true
           {
             echo "## Build result"
             echo ""
             echo "- kernelrelease: \`$want\`"
-            echo "- vermagic: \`$got\`"
+            echo "- vermagic: \`$vermagic\`"
             echo "- LTO: \`${{ inputs.lto }}\`"
             echo "- Image size: \`$(du -h out/Image | cut -f1)\`"
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -549,11 +554,24 @@ jobs:
             || { echo "::error::AnyKernel3 has no flash_boot(), upstream changed"; exit 1; }
           cp anykernel/anykernel.sh ak3/anykernel.sh
           sed -i "s|^kernel.string=.*|kernel.string=Senna GKI ${ver}|" ak3/anykernel.sh
+          # boot header v4 has init_boot next to boot; BLOCK=auto would pick
+          # init_boot (8 MiB) and fail. The kernel Image lives in boot.
+          grep -qx 'BLOCK=boot;' ak3/anykernel.sh \
+            || { echo "::error::anykernel.sh must use BLOCK=boot"; exit 1; }
+          # kernel-only package: drop the module/patch/ramdisk placeholders
+          rm -rf ak3/modules ak3/patch ak3/ramdisk ak3/.github ak3/README.md
           cp out/arch/arm64/boot/Image ak3/Image
           zipname="AnyKernel3-Senna-${ver}-$(date -u +%Y%m%d-%H%M).zip"
-          ( cd ak3 && zip -r9 "../${zipname}" . -x '*.git*' 'README.md' '*.zip' )
+          ( cd ak3 && zip -r9 "../${zipname}" . -x '*.git*' '*.zip' )
           echo "zip: $zipname"
           unzip -l "$zipname" | sed -n '1,30p'
+          for f in anykernel.sh Image tools/ak3-core.sh \
+                   META-INF/com/google/android/update-binary \
+                   META-INF/com/google/android/updater-script; do
+            unzip -l "$zipname" "$f" >/dev/null 2>&1 \
+              || { echo "::error::$f missing from $zipname"; exit 1; }
+          done
+          echo "AnyKernel3 package verified"
 
       - name: Upload Image and logs
         if: always()

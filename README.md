@@ -81,5 +81,17 @@ vendor-модулями, второе — из какого кода собир�
 ## Имена устройств в AnyKernel3
 
 AnyKernel3 сверяет `ro.product.device` / `ro.build.product` телефона со списком `device.name*`
-в `anykernel/anykernel.sh`. Сейчас там: `RE5860`, `RMX3706`, `RMX3709`, `RMX3709TR`, `REE2B2L1`.
-Если твой телефон показывает другое имя — добавь его или выставь `do.devicecheck=0`.
+в `anykernel/anykernel.sh`. Сейчас там: `RE5860`, `RMX3706`, `RMX3708`, `RMX3709`, `RMX3709TR`,
+`REE2B2L1`, `senna`. Если твой телефон показывает другое имя — добавь его или выставь
+`do.devicecheck=0`.
+
+## Как AnyKernel3 прошивает
+
+- `BLOCK=boot` — ядро пишется в раздел `boot` (192 МиБ), а не в `init_boot` (8 МиБ).
+  Устройство использует boot header v4, поэтому `init_boot` существует, и `BLOCK=auto`
+  ошибочно выбрал бы его.
+- `IS_SLOT_DEVICE=auto` — слот (`_a`/`_b`) определяется автоматически.
+- `split_boot; flash_boot;` — ядро заменяется без распаковки/перепаковки ramdisk:
+  стоковый ramdisk и все vendor-модули остаются нетронутыми.
+- `do.modules=0` — модули не устанавливаются.
+
