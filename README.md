@@ -1,167 +1,167 @@
 # sm8450-kernel-build
 
-Сборка GKI-ядра (`Image`) для realme GT Neo5 / OnePlus SM8450 (LineageOS 24.0) в GitHub Actions
-с упаковкой в AnyKernel3. Модули не собираются.
+Builds a GKI kernel (`Image`) for the realme GT Neo5 / OnePlus SM8450 (LineageOS 24.0) in GitHub
+Actions and packages it with AnyKernel3. Modules are not built.
 
-## Что собирается
+## What gets built
 
-- Только `Image` (`make Image`), без `modules`, `dtbs`, `boot.img`.
-- Ядро: [`realme-GT-Neo5-Development/android_kernel_oneplus_sm8450`](https://github.com/realme-GT-Neo5-Development/android_kernel_oneplus_sm8450) (5.10.269, ветка `lineage-24.0`).
-- Рядом клонируются репозитории, на которые ведут симлинки в дереве ядра:
-  - `android_kernel_oneplus_sm8450-modules-oplus` → каталог `sm8450-modules-oplus/`
-  - `android_kernel_oneplus_sm8450-devicetrees` → каталог `sm8450-devicetrees/`
-- Vermagic и `.config` берутся из стокового `boot.img` (release-ассет `stock-boot`).
-  `config/.config` — резервный вариант, если boot.img недоступен.
-- Тулчейн: AOSP prebuilt `clang-r596125` (clang 22.0.2, как у стока). Tarball кэшируется
-  между запусками, так что скачивается один раз.
+- Only `Image` (`make Image`) — no `modules`, `dtbs`, or `boot.img`.
+- Kernel: [`realme-GT-Neo5-Development/android_kernel_oneplus_sm8450`](https://github.com/realme-GT-Neo5-Development/android_kernel_oneplus_sm8450) (5.10.269, branch `lineage-24.0`).
+- Repositories that the kernel tree symlinks to are cloned next to it:
+  - `android_kernel_oneplus_sm8450-modules-oplus` → `sm8450-modules-oplus/`
+  - `android_kernel_oneplus_sm8450-devicetrees` → `sm8450-devicetrees/`
+- Vermagic and `.config` come from the stock `boot.img` (release asset `stock-boot`).
+  `config/.config` is the fallback when `boot.img` is unavailable.
+- Toolchain: AOSP prebuilt `clang-r596125` (clang 22.0.2, same as stock). The tarball is cached
+  between runs, so it is downloaded only once.
 
-## Источник vermagic и конфига
+## Where vermagic and the config come from
 
-На телефоне может стоять кастомное ядро, поэтому `uname -r` показывает не ту строку, которую ждут
-vendor-модули. Единственный надёжный источник — `boot.img` той сборки ROM, с которой работают
-установленные vendor-модули. Workflow делает так:
+The phone may be running a custom kernel, so `uname -r` does not show the string that vendor
+modules expect. The only reliable source is the `boot.img` of the ROM build that the installed
+vendor modules came from. The workflow does this:
 
-1. скачивает `boot.img` из release с тегом `stock-boot`
-   (либо использует `boot/boot.img`, если файл лежит в чекауте);
-2. вытаскивает из него `.config` (IKCONFIG) и vermagic (`... SMP preempt mod_unload ...`);
-3. при `kernel_version = auto` (по умолчанию) пинит именно этот vermagic.
+1. downloads `boot.img` from the release tagged `stock-boot`
+   (or uses `boot/boot.img` if that file is present in the checkout);
+2. extracts `.config` (IKCONFIG) and vermagic (`... SMP preempt mod_unload ...`) from it;
+3. with `kernel_version = auto` (default) pins exactly that vermagic.
 
-Обновить boot.img (например, после новой сборки LineageOS):
+To update `boot.img` (for example after a new LineageOS build):
 
 ```bash
 tools/update-boot-image.sh /path/to/boot.img
 ```
 
-Или вручную:
+Or manually:
 
 ```bash
 gh release upload stock-boot boot.img -R Hryniuk1/sm8450-kernel-build --clobber
 ```
 
-Важно: boot.img должен быть из той же сборки ROM, что и установленный `vendor_dlkm`
-(оттуда грузятся vendor-модули). Обновил ROM — обнови и boot.img.
+Important: `boot.img` must come from the same ROM build as the installed `vendor_dlkm`
+(that is where vendor modules are loaded from). If you update the ROM, update `boot.img` too.
 
-## Параметры запуска
+## Run parameters
 
 `Actions` → `SM8450 GKI Image` → `Run workflow`.
 
-| Параметр | По умолчанию | Что значит |
+| Parameter | Default | Meaning |
 |---|---|---|
-| `lto` | `full` | `full` — как в стоке: полная очистка диска + swap 25 ГБ. `thin` — легче: без очистки диска и без swap (на раннере и так ~90 ГБ свободно). |
-| `kernel_version` | `auto` | `auto` — взять vermagic из `boot.img`. Можно вписать строку вручную (как `uname -r`); она обязана начинаться с базовой версии `Makefile` (`5.10.269-`). Длина — до 64 символов. |
-| `kernel_ref` | `lineage-24.0/latest` | Источник ядра. Формат `<ветка>/<ref>`: `latest` — HEAD ветки, хеш — конкретный коммит. Например `lineage-24.0/latest` или `lineage-24.0/2bf2b19f15c0`. Можно указать просто ветку (`lineage-24.0`) или просто SHA (полный или короткий). |
-| `enable_root` | `true` | Интегрировать закреплённый root-стек: KernelSU-Next + SUSFS + NoMount + Droidspaces. `false` — собрать обычный `Image` без root-компонентов. |
+| `lto` | `full` | `full` — same as stock: full disk cleanup + 25 GB swap. `thin` — lighter: no disk cleanup and no swap (the runner already has ~90 GB free). |
+| `kernel_version` | `auto` | `auto` — take vermagic from `boot.img`. You can enter the string manually (as in `uname -r`); it must start with the base version from the `Makefile` (`5.10.269-`). Maximum length is 64 characters. |
+| `kernel_ref` | `lineage-24.0/latest` | Kernel source. Format `<branch>/<ref>`: `latest` is the branch HEAD, a hash is a specific commit. For example `lineage-24.0/latest` or `lineage-24.0/2bf2b19f15c0`. You may also pass just a branch (`lineage-24.0`) or just a SHA (full or short). |
+| `enable_root` | `true` | Integrate the pinned root stack: KernelSU-Next + SUSFS + NoMount + Droidspaces. `false` builds a plain `Image` without root components. |
 
-`latest` разворачивается в конкретный коммит в момент запуска, и этот SHA пишется в summary прогона —
-так потом видно, из какого именно кода собрано ядро. Короткий SHA тоже работает: workflow сам
-дорезолвит его до полного.
+`latest` is resolved to a concrete commit at run time, and that SHA is written to the run summary,
+so you can always see which exact code the kernel was built from. Short SHAs also work: the
+workflow resolves them to the full SHA.
 
-`kernel_version` и `kernel_ref` независимы: первое — строка vermagic для совместимости со стоковыми
-vendor-модулями, второе — из какого кода собирать. При сборке `latest` код может быть новее стока,
-поэтому шанс несовпадения CRC экспортируемых символов выше, чем при пине на конкретный коммит.
+`kernel_version` and `kernel_ref` are independent: the first is the vermagic string needed for
+compatibility with stock vendor modules, the second is the code to build from. When building
+`latest`, the code may be newer than stock, so the chance of CRC mismatch in exported symbols is
+higher than when pinning a specific commit.
 
-## Root-стек (KernelSU-Next + SUSFS + NoMount + Droidspaces)
+## Root stack (KernelSU-Next + SUSFS + NoMount + Droidspaces)
 
-При `enable_root = true` (по умолчанию) в ядро интегрируются закреплённые компоненты:
+With `enable_root = true` (the default) the kernel gets these pinned components:
 
-| Компонент | Источник | Пин |
+| Component | Source | Pin |
 |---|---|---|
-| KernelSU-Next | `KernelSU-Next/KernelSU-Next`, ветка `dev` | `51b6423` (`v3.4.2`, kernel version `33749`) |
-| SUSFS | `susfs4ksu`, ветка `gki-android12-5.10` | `6205b1e` (`v2.4.0`) |
-| Fix/extra патчи | `WildKernels/kernel_patches` | `70c394f` |
-| NoMount | `maxsteeel/nomount`, ветка `dev` | `6849f00` |
-| Droidspaces | `kernel_patches/common/droidspaces` | набор для `sm8450/sm8475` + `android12-5.10` |
+| KernelSU-Next | `KernelSU-Next/KernelSU-Next`, branch `dev` | `51b6423` (`v3.4.2`, kernel version `33749`) |
+| SUSFS | `susfs4ksu`, branch `gki-android12-5.10` | `6205b1e` (`v2.4.0`) |
+| Fix/extra patches | `WildKernels/kernel_patches` | `70c394f` |
+| NoMount | `maxsteeel/nomount`, branch `dev` | `6849f00` |
+| Droidspaces | `kernel_patches/common/droidspaces` | set for `sm8450/sm8475` + `android12-5.10` |
 
-Коммиты закреплены в `env:` workflow. Это сделано намеренно: WildKernels тоже держит
-проверенные пины под каждый компонент и парные fix-патчи, а не «main на момент сборки».
+The commits are pinned in the workflow `env:`. This is intentional: WildKernels also keeps
+verified pins per component together with matching fix patches, rather than "main at build time".
 
-### Зачем нужны fix-патчи WildKernels
+### Why the WildKernels fix patches are needed
 
-SUSFS `v2.4.0` писался под более старый KernelSU-Next. На официальном `dev` патч
-`10_enable_susfs_for_ksu.patch` даёт 8 отклонённых ханков: `init.c`, `kernel_umount.c`,
+SUSFS `v2.4.0` was written against an older KernelSU-Next. On the official `dev` branch the
+`10_enable_susfs_for_ksu.patch` patch rejects 8 hunks: `init.c`, `kernel_umount.c`,
 `sucompat.c`, `setuid_hook.c`, `Kbuild`, `rules.c`, `dispatch.c`, `supercall.c`.
-Для каждого в `next/susfs_fix_patches/v2.4.0/` есть парный `fix_*.patch`, плюс
-`overwrite_hook_mode.patch` и `ksu_toolkit.patch`. Без них дерево не собирается или
-теряет функциональность SUSFS.
+For each of them there is a matching `fix_*.patch` in `next/susfs_fix_patches/v2.4.0/`, plus
+`overwrite_hook_mode.patch` and `ksu_toolkit.patch`. Without them the tree either does not build
+or loses SUSFS functionality.
 
-Патч `50_add_susfs_in_gki-android12-5.10.patch` применяется чисто (`--fuzz=0`).
-Отдельный `fix_50` для 5.10 не нужен: он существует только для `android16-6.12`.
+The `50_add_susfs_in_gki-android12-5.10.patch` patch applies cleanly (`--fuzz=0`).
+A separate `fix_50` is not needed for 5.10: it only exists for `android16-6.12`.
 
 ### Droidspaces
 
-Для `sm8450`/`sm8475` + `android12-5.10` WildKernels применяет ровно три патча:
+For `sm8450`/`sm8475` + `android12-5.10`, WildKernels applies exactly three patches:
 
-- `fix_sysvipc_kabi_bypass_a16-6.12_below.patch` — `SYSVIPC` без поломки CRC модулей;
-- `fix_abi_padding_for_posix_mqueue.patch` — сохраняет layout `user_struct` при `POSIX_MQUEUE`;
-- `0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch` — паника `oplus_bsp_midas`.
+- `fix_sysvipc_kabi_bypass_a16-6.12_below.patch` — enables `SYSVIPC` without breaking module CRCs;
+- `fix_abi_padding_for_posix_mqueue.patch` — preserves the `user_struct` layout with `POSIX_MQUEUE`;
+- `0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch` — fixes the `oplus_bsp_midas` panic.
 
 ### NoMount
 
-NoMount встраивается в ядро (`CONFIG_NOMOUNT=y`, `fs/nomount`), а не собирается как LKM.
-Для userspace нужен метамодуль NoMount, собранный из того же коммита (`6849f00`) или
-совместимый с ним — он ставится отдельно и в AnyKernel3 не входит. Без метамодуля
-ядро работает, но настраивать перенаправления нечем.
+NoMount is built into the kernel (`CONFIG_NOMOUNT=y`, `fs/nomount`), not as an LKM.
+For userspace you need the NoMount metamodule built from the same commit (`6849f00`) or one
+compatible with it — it is installed separately and is not part of AnyKernel3. Without the
+metamodule the kernel still works, but there is no way to configure redirections.
 
 ### SUSFS userspace
 
-Для управления скрытием (`sus_path`, `sus_mount`, `spoof_uname` и т.д.) нужен
-userspace-компонент SUSFS: модуль `ksu_module_susfs` и бинарь `ksu_susfs` из
-susfs4ksu `v2.4.0` (тот же коммит `6205b1e`). Он ставится как обычный модуль
-KernelSU-Next. Без него в ядре есть SUSFS, но задать правила скрытия нельзя.
+To control hiding (`sus_path`, `sus_mount`, `spoof_uname`, etc.) you need the SUSFS userspace
+component: the `ksu_module_susfs` module and the `ksu_susfs` binary from susfs4ksu `v2.4.0`
+(the same commit `6205b1e`). It is installed as a regular KernelSU-Next module. Without it the
+kernel has SUSFS, but you cannot define hiding rules.
 
-### Менеджер KernelSU
+### KernelSU manager
 
-Ядро сообщает версию `33749` (`v3.4.2`). Ставь APK KernelSU-Next `v3.4.2` с официального
-релиза: другая версия менеджера может отказаться работать с этим ядром.
+The kernel reports version `33749` (`v3.4.2`). Install the KernelSU-Next `v3.4.2` APK from the
+official release: a different manager version may refuse to work with this kernel.
 
-### Конфиг
+### Config
 
-`root/config.fragment` добавляется к стоковому `.config` перед `olddefconfig`.
-После `syncconfig` workflow проверяет, что ключевые `CONFIG_*=y` не потерялись, иначе
-падает. База (vermagic и `.config`) по-прежнему берётся из стокового `boot.img`.
+`root/config.fragment` is appended to the stock `.config` before `olddefconfig`.
+After `syncconfig` the workflow verifies that the key `CONFIG_*=y` options were not dropped and
+fails otherwise. The base (vermagic and `.config`) still comes from the stock `boot.img`.
 
-## Артефакты
+## Artifacts
 
-- `Image-<lto>-<run>`: `Image`, `.kernelrelease`, финальный `.config`, `build.log`.
-- `AnyKernel3-<lto>-<run>`: готовый zip для recovery.
+- `Image-<lto>-<run>`: `Image`, `.kernelrelease`, the final `.config`, `build.log`.
+- `AnyKernel3-<lto>-<run>`: a ready-to-flash zip for recovery.
 
-## Прошивка
+## Flashing
 
-1. Сделай backup стокового `boot.img` (fastboot/recovery) — обязательно.
-2. Прошей `AnyKernel3-Senna-*.zip` через TWRP/OrangeFox (Install → zip) или `adb sideload`.
-3. Откат: `fastboot flash boot_a|boot_b boot-stock.img` (слот зависит от устройства).
+1. Back up the stock `boot.img` (fastboot/recovery) — mandatory.
+2. Flash `AnyKernel3-Senna-*.zip` via TWRP/OrangeFox (Install → zip) or `adb sideload`.
+3. Rollback: `fastboot flash boot_a|boot_b boot-stock.img` (the slot depends on the device).
 
-### Проверка после прошивки (root-стек)
+### Post-flash checks (root stack)
 
-1. `uname -r` — строка должна совпасть со стоковым vermagic.
-2. KernelSU-Next Manager `v3.4.2` должен показать установленный KernelSU и версию `33749`.
-3. Установи модуль SUSFS `v2.4.0`; проверка: `su -c 'ksu_susfs show'`.
-4. Установи метамодуль NoMount (собранный из коммита `6849f00`); проверка: `su -c 'nm'`.
-5. `lsmod` и `dmesg | grep -i 'disagrees about version'` — vendor-модули должны грузиться
-   без ошибок CRC.
+1. `uname -r` — the string must match the stock vermagic.
+2. KernelSU-Next Manager `v3.4.2` must show KernelSU installed and version `33749`.
+3. Install the SUSFS `v2.4.0` module; check with `su -c 'ksu_susfs show'`.
+4. Install the NoMount metamodule (built from commit `6849f00`); check with `su -c 'nm'`.
+5. `lsmod` and `dmesg | grep -i 'disagrees about version'` — vendor modules must load without
+   CRC errors.
 
-## Важно про vermagic и vendor-модули
+## A note on vermagic and vendor modules
 
-Строка версии подменяется на стоковую, чтобы грузились модули из `vendor_dlkm` (Wi-Fi, тач, звук и т.п.).
-Это необходимое, но не всегда достаточное условие: при `CONFIG_MODVERSIONS=y` проверяются ещё и CRC
-экспортируемых символов. Стоковое ядро собрано из коммита `0eae1b49b001` + локальные правки (`-dirty`),
-которого нет в публичной истории, поэтому байт-в-байт повторить его нельзя. Если модуль ругнётся
-`disagrees about version of symbol` — возвращай стоковый `boot.img`.
+The version string is replaced with the stock one so that modules from `vendor_dlkm` (Wi-Fi,
+touch, audio, etc.) load. This is necessary but not always sufficient: with
+`CONFIG_MODVERSIONS=y` the CRCs of exported symbols are also checked. The stock kernel was built
+from commit `0eae1b49b001` plus local changes (`-dirty`), which is not in the public history, so
+it cannot be reproduced byte for byte. If a module complains `disagrees about version of symbol`,
+restore the stock `boot.img`.
 
-## Имена устройств в AnyKernel3
+## Device names in AnyKernel3
 
-AnyKernel3 сверяет `ro.product.device` / `ro.build.product` телефона со списком `device.name*`
-в `anykernel/anykernel.sh`. Сейчас там: `RE5860`, `RMX3706`, `RMX3708`, `RMX3709`, `RMX3709TR`,
-`REE2B2L1`, `senna`. Если твой телефон показывает другое имя — добавь его или выставь
+AnyKernel3 compares the phone's `ro.product.device` / `ro.build.product` against the `device.name*`
+list in `anykernel/anykernel.sh`. Currently it contains: `RE5860`, `RMX3706`, `RMX3708`,
+`RMX3709`, `RMX3709TR`, `REE2B2L1`, `senna`. If your phone reports a different name, add it or set
 `do.devicecheck=0`.
 
-## Как AnyKernel3 прошивает
+## How AnyKernel3 flashes
 
-- `BLOCK=boot` — ядро пишется в раздел `boot` (192 МиБ), а не в `init_boot` (8 МиБ).
-  Устройство использует boot header v4, поэтому `init_boot` существует, и `BLOCK=auto`
-  ошибочно выбрал бы его.
-- `IS_SLOT_DEVICE=auto` — слот (`_a`/`_b`) определяется автоматически.
-- `split_boot; flash_boot;` — ядро заменяется без распаковки/перепаковки ramdisk:
-  стоковый ramdisk и все vendor-модули остаются нетронутыми.
-- `do.modules=0` — модули не устанавливаются.
-
+- `BLOCK=boot` — the kernel is written to the `boot` partition (192 MiB), not `init_boot` (8 MiB).
+  The device uses boot header v4, so `init_boot` exists, and `BLOCK=auto` would pick it by mistake.
+- `IS_SLOT_DEVICE=auto` — the slot (`_a`/`_b`) is detected automatically.
+- `split_boot; flash_boot;` — the kernel is replaced without unpacking/repacking the ramdisk:
+  the stock ramdisk and all vendor modules stay untouched.
+- `do.modules=0` — modules are not installed.
