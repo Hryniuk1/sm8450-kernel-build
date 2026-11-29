@@ -98,8 +98,16 @@ SUSFS `v2.4.0` писался под более старый KernelSU-Next. На
 ### NoMount
 
 NoMount встраивается в ядро (`CONFIG_NOMOUNT=y`, `fs/nomount`), а не собирается как LKM.
-Для userspace нужен метамодуль NoMount той же версии — он ставится отдельно и в
-AnyKernel3 не входит.
+Для userspace нужен метамодуль NoMount, собранный из того же коммита (`6849f00`) или
+совместимый с ним — он ставится отдельно и в AnyKernel3 не входит. Без метамодуля
+ядро работает, но настраивать перенаправления нечем.
+
+### SUSFS userspace
+
+Для управления скрытием (`sus_path`, `sus_mount`, `spoof_uname` и т.д.) нужен
+userspace-компонент SUSFS: модуль `ksu_module_susfs` и бинарь `ksu_susfs` из
+susfs4ksu `v2.4.0` (тот же коммит `6205b1e`). Он ставится как обычный модуль
+KernelSU-Next. Без него в ядре есть SUSFS, но задать правила скрытия нельзя.
 
 ### Менеджер KernelSU
 
@@ -122,6 +130,15 @@ AnyKernel3 не входит.
 1. Сделай backup стокового `boot.img` (fastboot/recovery) — обязательно.
 2. Прошей `AnyKernel3-Senna-*.zip` через TWRP/OrangeFox (Install → zip) или `adb sideload`.
 3. Откат: `fastboot flash boot_a|boot_b boot-stock.img` (слот зависит от устройства).
+
+### Проверка после прошивки (root-стек)
+
+1. `uname -r` — строка должна совпасть со стоковым vermagic.
+2. KernelSU-Next Manager `v3.4.2` должен показать установленный KernelSU и версию `33749`.
+3. Установи модуль SUSFS `v2.4.0`; проверка: `su -c 'ksu_susfs show'`.
+4. Установи метамодуль NoMount (собранный из коммита `6849f00`); проверка: `su -c 'nm'`.
+5. `lsmod` и `dmesg | grep -i 'disagrees about version'` — vendor-модули должны грузиться
+   без ошибок CRC.
 
 ## Важно про vermagic и vendor-модули
 
