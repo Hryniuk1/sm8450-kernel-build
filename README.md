@@ -1,97 +1,103 @@
 # sm8450-kernel-build
 
-Сборка GKI-ядра (`Image`) для realme GT Neo5 / OnePlus SM8450 (LineageOS 24.0) в GitHub Actions
-с упаковкой в AnyKernel3. Модули не собираются.
+Builds a GKI kernel (`Image`) for the realme GT Neo5 / OnePlus SM8450 (LineageOS 24.0) in GitHub
+Actions and packages it with AnyKernel3. Modules are not built.
 
-## Что собирается
+## What gets built
 
-- Только `Image` (`make Image`), без `modules`, `dtbs`, `boot.img`.
-- Ядро: [`realme-GT-Neo5-Development/android_kernel_oneplus_sm8450`](https://github.com/realme-GT-Neo5-Development/android_kernel_oneplus_sm8450) (5.10.269, ветка `lineage-24.0`).
-- Рядом клонируются репозитории, на которые ведут симлинки в дереве ядра:
-  - `android_kernel_oneplus_sm8450-modules-oplus` → каталог `sm8450-modules-oplus/`
-  - `android_kernel_oneplus_sm8450-devicetrees` → каталог `sm8450-devicetrees/`
-- Vermagic и `.config` берутся из стокового `boot.img` (release-ассет `stock-boot`).
-  `config/.config` — резервный вариант, если boot.img недоступен.
-- Тулчейн: AOSP prebuilt `clang-r596125` (clang 22.0.2, как у стока). Tarball кэшируется
-  между запусками, так что скачивается один раз.
+- Only `Image` (`make Image`) — no `modules`, `dtbs`, or `boot.img`.
+- Kernel: [`realme-GT-Neo5-Development/android_kernel_oneplus_sm8450`](https://github.com/realme-GT-Neo5-Development/android_kernel_oneplus_sm8450) (5.10.269, branch `lineage-24.0`).
+- Repositories that the kernel tree symlinks to are cloned next to it:
+  - `android_kernel_oneplus_sm8450-modules-oplus` → `sm8450-modules-oplus/`
+  - `android_kernel_oneplus_sm8450-devicetrees` → `sm8450-devicetrees/`
+- Vermagic and `.config` come from the stock `boot.img` (release asset `stock-boot`).
+  `config/.config` is the fallback when `boot.img` is unavailable.
+- Toolchain: AOSP prebuilt `clang-r596125` (clang 22.0.2, same as stock). The tarball is cached
+  between runs, so it is downloaded only once.
 
-## Источник vermagic и конфига
+## Where vermagic and the config come from
 
-На телефоне может стоять кастомное ядро, поэтому `uname -r` показывает не ту строку, которую ждут
-vendor-модули. Единственный надёжный источник — `boot.img` той сборки ROM, с которой работают
-установленные vendor-модули. Workflow делает так:
+The phone may be running a custom kernel, so `uname -r` does not show the string that vendor
+modules expect. The only reliable source is the `boot.img` of the ROM build that the installed
+vendor modules came from. The workflow does this:
 
-1. скачивает `boot.img` из release с тегом `stock-boot`
-   (либо использует `boot/boot.img`, если файл лежит в чекауте);
-2. вытаскивает из него `.config` (IKCONFIG) и vermagic (`... SMP preempt mod_unload ...`);
-3. при `kernel_version = auto` (по умолчанию) пинит именно этот vermagic.
+1. downloads `boot.img` from the release tagged `stock-boot`
+   (or uses `boot/boot.img` if that file is present in the checkout);
+2. extracts `.config` (IKCONFIG) and vermagic (`... SMP preempt mod_unload ...`) from it;
+3. with `kernel_version = auto` (default) pins exactly that vermagic.
 
-Обновить boot.img (например, после новой сборки LineageOS):
+To update `boot.img` (for example after a new LineageOS build):
 
 ```bash
 tools/update-boot-image.sh /path/to/boot.img
 ```
 
-Или вручную:
+Or manually:
 
 ```bash
 gh release upload stock-boot boot.img -R Hryniuk1/sm8450-kernel-build --clobber
 ```
 
-Важно: boot.img должен быть из той же сборки ROM, что и установленный `vendor_dlkm`
-(оттуда грузятся vendor-модули). Обновил ROM — обнови и boot.img.
+Important: `boot.img` must come from the same ROM build as the installed `vendor_dlkm`
+(that is where vendor modules are loaded from). If you update the ROM, update `boot.img` too.
 
-## Параметры запуска
+## Run parameters
 
 `Actions` → `SM8450 GKI Image` → `Run workflow`.
 
-| Параметр | По умолчанию | Что значит |
+| Parameter | Default | Meaning |
 |---|---|---|
-| `lto` | `full` | `full` — как в стоке: полная очистка диска + swap 25 ГБ. `thin` — легче: без очистки диска и без swap (на раннере и так ~90 ГБ свободно). |
-| `kernel_version` | `auto` | `auto` — взять vermagic из `boot.img`. Можно вписать строку вручную (как `uname -r`); она обязана начинаться с базовой версии `Makefile` (`5.10.269-`). Длина — до 64 символов. |
-| `kernel_ref` | `lineage-24.0/latest` | Источник ядра. Формат `<ветка>/<ref>`: `latest` — HEAD ветки, хеш — конкретный коммит. Например `lineage-24.0/latest` или `lineage-24.0/2bf2b19f15c0`. Можно указать просто ветку (`lineage-24.0`) или просто SHA (полный или короткий). |
+| `lto` | `full` | `full` — same as stock: full disk cleanup + 25 GB swap. `thin` — lighter: no disk cleanup and no swap (the runner already has ~90 GB free). |
+| `kernel_version` | `auto` | `auto` — take vermagic from `boot.img`. You can enter the string manually (as in `uname -r`); it must start with the base version from the `Makefile` (`5.10.269-`). Maximum length is 64 characters. |
+| `kernel_ref` | `lineage-24.0/latest` | Kernel source. Format `<branch>/<ref>`: `latest` is the branch HEAD, a hash is a specific commit. For example `lineage-24.0/latest` or `lineage-24.0/2bf2b19f15c0`. You may also pass just a branch (`lineage-24.0`) or just a SHA (full or short). |
 
-`latest` разворачивается в конкретный коммит в момент запуска, и этот SHA пишется в summary прогона —
-так потом видно, из какого именно кода собрано ядро. Короткий SHA тоже работает: workflow сам
-дорезолвит его до полного.
+`latest` is resolved to a concrete commit at run time, and that SHA is written to the run summary,
+so you can always see which exact code the kernel was built from. Short SHAs also work: the
+workflow resolves them to the full SHA.
 
-`kernel_version` и `kernel_ref` независимы: первое — строка vermagic для совместимости со стоковыми
-vendor-модулями, второе — из какого кода собирать. При сборке `latest` код может быть новее стока,
-поэтому шанс несовпадения CRC экспортируемых символов выше, чем при пине на конкретный коммит.
+`kernel_version` and `kernel_ref` are independent: the first is the vermagic string needed for
+compatibility with stock vendor modules, the second is the code to build from. When building
+`latest`, the code may be newer than stock, so the chance of CRC mismatch in exported symbols is
+higher than when pinning a specific commit.
 
-## Артефакты
+## Artifacts
 
-- `Image-<lto>-<run>`: `Image`, `.kernelrelease`, финальный `.config`, `build.log`.
-- `AnyKernel3-<lto>-<run>`: готовый zip для recovery.
+- `Image-<lto>-<run>`: `Image`, `.kernelrelease`, the final `.config`, `build.log`.
+- `AnyKernel3-<lto>-<run>`: a ready-to-flash zip for recovery.
 
-## Прошивка
+## Flashing
 
-1. Сделай backup стокового `boot.img` (fastboot/recovery) — обязательно.
-2. Прошей `AnyKernel3-Senna-*.zip` через TWRP/OrangeFox (Install → zip) или `adb sideload`.
-3. Откат: `fastboot flash boot_a|boot_b boot-stock.img` (слот зависит от устройства).
+1. Back up the stock `boot.img` (fastboot/recovery) — mandatory.
+2. Flash `AnyKernel3-Senna-*.zip` via TWRP/OrangeFox (Install → zip) or `adb sideload`.
+3. Rollback: `fastboot flash boot_a|boot_b boot-stock.img` (the slot depends on the device).
 
-## Важно про vermagic и vendor-модули
+## A note on vermagic and vendor modules
 
-Строка версии подменяется на стоковую, чтобы грузились модули из `vendor_dlkm` (Wi-Fi, тач, звук и т.п.).
-Это необходимое, но не всегда достаточное условие: при `CONFIG_MODVERSIONS=y` проверяются ещё и CRC
-экспортируемых символов. Стоковое ядро собрано из коммита `0eae1b49b001` + локальные правки (`-dirty`),
-которого нет в публичной истории, поэтому байт-в-байт повторить его нельзя. Если модуль ругнётся
-`disagrees about version of symbol` — возвращай стоковый `boot.img`.
+The version string is replaced with the stock one so that modules from `vendor_dlkm` (Wi-Fi,
+touch, audio, etc.) load. This is necessary but not always sufficient: with
+`CONFIG_MODVERSIONS=y` the CRCs of exported symbols are also checked. The stock kernel was built
+from commit `0eae1b49b001` plus local changes (`-dirty`), which is not in the public history, so
+it cannot be reproduced byte for byte. If a module complains `disagrees about version of symbol`,
+restore the stock `boot.img`.
 
-## Имена устройств в AnyKernel3
+## Device names in AnyKernel3
 
-AnyKernel3 сверяет `ro.product.device` / `ro.build.product` телефона со списком `device.name*`
-в `anykernel/anykernel.sh`. Сейчас там: `RE5860`, `RMX3706`, `RMX3708`, `RMX3709`, `RMX3709TR`,
-`REE2B2L1`, `senna`. Если твой телефон показывает другое имя — добавь его или выставь
+AnyKernel3 compares the phone's `ro.product.device` / `ro.build.product` against the `device.name*`
+list in `anykernel/anykernel.sh`. Currently it contains: `RE5860`, `RMX3706`, `RMX3708`,
+`RMX3709`, `RMX3709TR`, `REE2B2L1`, `senna`. If your phone reports a different name, add it or set
 `do.devicecheck=0`.
 
-## Как AnyKernel3 прошивает
+## How AnyKernel3 flashes
 
-- `BLOCK=boot` — ядро пишется в раздел `boot` (192 МиБ), а не в `init_boot` (8 МиБ).
-  Устройство использует boot header v4, поэтому `init_boot` существует, и `BLOCK=auto`
-  ошибочно выбрал бы его.
-- `IS_SLOT_DEVICE=auto` — слот (`_a`/`_b`) определяется автоматически.
-- `split_boot; flash_boot;` — ядро заменяется без распаковки/перепаковки ramdisk:
-  стоковый ramdisk и все vendor-модули остаются нетронутыми.
-- `do.modules=0` — модули не устанавливаются.
+- `BLOCK=boot` — the kernel is written to the `boot` partition (192 MiB), not `init_boot` (8 MiB).
+  The device uses boot header v4, so `init_boot` exists, and `BLOCK=auto` would pick it by mistake.
+- `IS_SLOT_DEVICE=auto` — the slot (`_a`/`_b`) is detected automatically.
+- `split_boot; flash_boot;` — the kernel is replaced without unpacking/repacking the ramdisk:
+  the stock ramdisk and all vendor modules stay untouched.
+- `do.modules=0` — modules are not installed.
 
+## Root stack
+
+This branch builds a plain `Image`. The KernelSU-Next + SUSFS + NoMount + Droidspaces stack lives
+on the `feature/kernelsu-susfs` branch, behind the `enable_root` input. See `AGENTS.md` on that
+branch for component pins and update rules.
