@@ -16,9 +16,9 @@ on:
 
       kernel_version:
         type: string
-        description: "Full kernel release (uname -r). Must match stock, otherwise vendor modules will not load."
+        description: "Vermagic to pin. 'auto' = extract it from the stock boot.img (recommended)."
         required: true
-        default: "5.10.269-gki-g2bf2b19f15c0-dirty"
+        default: "auto"
 
       kernel_ref:
         type: string
@@ -52,6 +52,7 @@ jobs:
             echo "| LTO | \`${{ inputs.lto }}\` |"
             echo "| kernel_version | \`${{ inputs.kernel_version }}\` |"
             echo "| kernel_ref | \`${{ inputs.kernel_ref }}\` |"
+            echo "| Free disk | $(df --output=avail -BG / | tail -1 | tr -dc '0-9')G |"
             echo ""
             echo "> $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -107,7 +108,10 @@ jobs:
             echo "- commit: \`$checkout_ref\`"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # Disk cleanup is only needed for full LTO (swap + huge link jobs).
+      # Thin LTO fits comfortably into the stock runner disk.
       - name: Disk space before cleanup
+        if: inputs.lto == 'full'
         run: |
           avail=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
           echo "DISK_BEFORE_GB=$avail" >> "$GITHUB_ENV"
@@ -115,6 +119,7 @@ jobs:
           df -h /
 
       - name: Free disk space
+        if: inputs.lto == 'full'
         continue-on-error: true
         uses: AdityaGarg8/remove-unwanted-software@v5
         with:
@@ -129,6 +134,7 @@ jobs:
           verbose: 'false'
 
       - name: Aggressive cleanup
+        if: inputs.lto == 'full'
         run: |
           df -h /
           sudo rm -rf \
@@ -172,6 +178,26 @@ jobs:
 
       - name: Checkout workflow repo
         uses: actions/checkout@v4
+
+      - name: Fetch stock boot image
+        id: bootimg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p boot
+          if [ -s boot/boot.img ]; then
+            echo "Using boot/boot.img from the checkout"
+          elif gh release download stock-boot -R "$GITHUB_REPOSITORY" -p boot.img -D boot --clobber 2>/dev/null; then
+            echo "Downloaded boot.img from release 'stock-boot'"
+          else
+            echo "::warning::No stock boot.img found (release asset 'stock-boot' or boot/boot.img)"
+          fi
+          if [ -s boot/boot.img ]; then
+            ls -lh boot/boot.img
+            echo "have=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=0" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Checkout kernel
         uses: actions/checkout@v4
@@ -226,13 +252,42 @@ jobs:
           make --version | head -1
           python3 --version
 
+      - name: Cache clang tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/clang-cache
+          key: clang-r596125-tarball-v1
+
       - name: Install clang 22.0.2 (r596125)
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/clang-r596125"
-          curl -L --fail --retry 3 -o /tmp/clang.tar.gz "$CLANG_TARBALL"
-          tar -xzf /tmp/clang.tar.gz -C "$HOME/clang-r596125"
-          rm -f /tmp/clang.tar.gz
+          mkdir -p "$HOME/clang-cache"
+          tarball="$HOME/clang-cache/clang-r596125.tar.gz"
+
+          download() {
+            curl -L --fail --retry 3 --retry-delay 5 -o "$tarball.part" "$CLANG_TARBALL"
+            mv -f "$tarball.part" "$tarball"
+          }
+
+          if [ -s "$tarball" ]; then
+            echo "clang tarball: cache hit ($(du -h "$tarball" | cut -f1))"
+          else
+            echo "clang tarball: cache miss, downloading"
+            download
+          fi
+
+          extract() {
+            rm -rf "$HOME/clang-r596125"
+            mkdir -p "$HOME/clang-r596125"
+            tar -xzf "$tarball" -C "$HOME/clang-r596125"
+          }
+          if ! extract; then
+            echo "cached tarball is broken, downloading again"
+            rm -f "$tarball"
+            download
+            extract
+          fi
+
           # host-only parts, not needed for kernel builds
           rm -rf "$HOME/clang-r596125/python3" "$HOME/clang-r596125/share"
           export PATH="$HOME/clang-r596125/bin:$PATH"
@@ -319,20 +374,51 @@ jobs:
           O="$PWD/out"
           rm -rf "$O"
           mkdir -p "$O"
-          cp config/.config "$O/.config"
 
           MAKE=(make -C "$K" O="$O" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
                  LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld PYTHON=python3 LOCALVERSION=)
 
+          # ---- config + stock vermagic from boot.img -------------------
+          bootimg=""
+          if [ -s boot/boot.img ]; then bootimg="$PWD/boot/boot.img"; fi
+          stock_ver=""
+          config_src="config/.config"
+          if [ -n "$bootimg" ]; then
+            if "$K/scripts/extract-ikconfig" "$bootimg" > "$O/.config" 2>/dev/null \
+               && grep -q '^CONFIG_' "$O/.config"; then
+              config_src="boot.img (IKCONFIG)"
+            else
+              echo "::warning::No IKCONFIG in boot.img, falling back to config/.config"
+              cp config/.config "$O/.config"
+            fi
+            stock_ver="$(strings -a "$bootimg" | grep -m1 ' SMP preempt mod_unload' | awk '{print $1}' || true)"
+            if [ -z "$stock_ver" ]; then
+              stock_ver="$(strings -a "$bootimg" | grep -m1 '^Linux version ' | awk '{print $3}' || true)"
+            fi
+            if [ -z "$stock_ver" ]; then
+              echo "::warning::Cannot find vermagic in boot.img"
+            fi
+          else
+            cp config/.config "$O/.config"
+            echo "::warning::No stock boot.img, using config/.config and the input kernel_version"
+          fi
+          echo "config source: $config_src"
+          echo "stock vermagic: ${stock_ver:-<unknown>}"
+
+          # ---- target version ------------------------------------------
+          want="${{ inputs.kernel_version }}"
+          if [ "$want" = "auto" ]; then
+            if [ -z "$stock_ver" ]; then
+              echo "::error::kernel_version=auto needs a stock boot.img (release asset 'stock-boot' or boot/boot.img)"
+              exit 1
+            fi
+            want="$stock_ver"
+          fi
+
           "${MAKE[@]}" olddefconfig
 
-          # 1) Base version without localversion
-          "$K/scripts/config" --file "$O/.config" -d LOCALVERSION_AUTO --set-str LOCALVERSION ""
-          "${MAKE[@]}" olddefconfig >/dev/null
-          base="$("${MAKE[@]}" -s kernelrelease)"
-          echo "base version: $base"
-
-          want="${{ inputs.kernel_version }}"
+          # base is just VERSION.PATCHLEVEL.SUBLEVEL, without localversion
+          base="$("${MAKE[@]}" -s kernelversion)"
           suffix="${want#"$base"}"
           if [ "$suffix" = "$want" ] || [ "${suffix#-}" = "$suffix" ]; then
             echo "::error::kernel_version '$want' does not start with '$base-'"
@@ -342,8 +428,10 @@ jobs:
             echo "::error::kernel_version is too long (${#want} > 64)"
             exit 1
           fi
+          echo "base: $base"
+          echo "suffix: $suffix"
 
-          # 2) LTO mode
+          # ---- LTO mode ------------------------------------------------
           if [ "${{ inputs.lto }}" = "full" ]; then
             "$K/scripts/config" --file "$O/.config" \
               -e LTO_CLANG -d LTO_NONE -e LTO_CLANG_FULL -d LTO_CLANG_THIN
@@ -352,11 +440,20 @@ jobs:
               -e LTO_CLANG -d LTO_NONE -d LTO_CLANG_FULL -e LTO_CLANG_THIN
           fi
 
-          # 3) Vermagic = stock string
+          # ---- pin vermagic --------------------------------------------
+          # CONFIG_LOCALVERSION carries the whole suffix (including "-gki").
+          # LOCALVERSION_AUTO must be off so git cannot append anything.
           "$K/scripts/config" --file "$O/.config" \
             -d LOCALVERSION_AUTO --set-str LOCALVERSION "$suffix"
 
           "${MAKE[@]}" olddefconfig
+
+          # olddefconfig writes .config but does NOT refresh
+          # include/config/auto.conf: conf_write_autoconf(0) keeps an
+          # existing file. syncconfig always regenerates it, otherwise
+          # kernelrelease still sees the stock LOCALVERSION/AUTO and the
+          # build would inherit the wrong vermagic.
+          "${MAKE[@]}" syncconfig
 
           rel="$("${MAKE[@]}" -s kernelrelease)"
           echo "kernelrelease: $rel"
@@ -364,9 +461,27 @@ jobs:
             echo "::error::kernelrelease mismatch: got '$rel', want '$want'"
             exit 1
           fi
+          if ! grep -qxF "CONFIG_LOCALVERSION=\"$suffix\"" "$O/include/config/auto.conf"; then
+            echo "::error::auto.conf does not contain the pinned LOCALVERSION"
+            grep -E '^CONFIG_LOCALVERSION|^# CONFIG_LOCALVERSION_AUTO' "$O/include/config/auto.conf" || true
+            exit 1
+          fi
+          if ! grep -qxF '# CONFIG_LOCALVERSION_AUTO is not set' "$O/include/config/auto.conf"; then
+            echo "::error::LOCALVERSION_AUTO is still enabled in auto.conf"
+            exit 1
+          fi
+
           echo "$rel" > "$O/.kernelrelease"
           cp "$O/.config" "$O/.config.final"
           grep -E '^CONFIG_LTO|^# CONFIG_LTO|^CONFIG_LOCALVERSION|^# CONFIG_LOCALVERSION_AUTO' "$O/.config.final"
+          {
+            echo ""
+            echo "### Kernel version"
+            echo ""
+            echo "- config source: \`$config_src\`"
+            echo "- stock vermagic: \`${stock_ver:-<unknown>}\`"
+            echo "- pinned: \`$rel\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build Image
         run: |
@@ -385,14 +500,28 @@ jobs:
           IMG=out/arch/arm64/boot/Image
           test -f "$IMG" || { echo "::error::Image not found"; exit 1; }
           cp -f "$IMG" out/Image
+
+          want="$(cat out/.kernelrelease)"
+          got="$(strings -a out/Image | grep -m1 '^Linux version ' | awk '{print $3}' || true)"
+          echo "expected: $want"
+          echo "in Image: $got"
+          if [ -z "$got" ]; then
+            echo "::error::Cannot find the version banner in Image"
+            exit 1
+          fi
+          if [ "$got" != "$want" ]; then
+            echo "::error::Image banner version '$got' != expected '$want'"
+            exit 1
+          fi
+
           file out/Image
           ls -lh out/Image
-          strings out/Image | grep -m1 'Linux version 5.10' || true
-          strings out/Image | grep -m1 'SMP preempt' || true
+          strings -a out/Image | grep -m1 ' SMP preempt mod_unload' || true
           {
             echo "## Build result"
             echo ""
-            echo "- kernelrelease: \`$(cat out/.kernelrelease)\`"
+            echo "- kernelrelease: \`$want\`"
+            echo "- vermagic: \`$got\`"
             echo "- LTO: \`${{ inputs.lto }}\`"
             echo "- Image size: \`$(du -h out/Image | cut -f1)\`"
           } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -5,3 +5,7 @@
 /out/
 /ak3/
 *.zip
+
+# stock boot image lives in the release 'stock-boot' (too large for git)
+/boot/
+/boot.img
