@@ -23,7 +23,7 @@ Only `Image` is built. Modules, DTBs and `boot.img` are intentionally not produc
 | Branch | Contents |
 |---|---|
 | `main` | Plain GKI `Image`, no root stack. No `enable_root` input. |
-| `feature/kernelsu-susfs` | Adds `enable_root` and the pinned KernelSU-Next + SUSFS + NoMount + Droidspaces stack. |
+| `feature/kernelsu-susfs` | Adds `enable_root` and the pinned KernelSU-Next + SUSFS + Droidspaces stack. |
 
 Do not move root-stack work onto `main` unless the user explicitly asks. The feature branch is the
 place for all root-stack changes.
@@ -39,8 +39,7 @@ commit will silently invalidate them.
 |---|---|---|---|
 | KernelSU-Next | `KernelSU-Next/KernelSU-Next` | `51b64237876f75905a448c64fdf7ee9079e08bf1` (`v3.4.2`, kernel version `33749`) | Kernel and manager versions must match; the version is derived from git history. |
 | SUSFS | `https://gitlab.com/simonpunk/susfs4ksu.git` | `6205b1e5c24710b3b07505a2e6984dbba7dcf6a6` (`v2.4.0`, branch `gki-android12-5.10`) | Kernel patch and userspace module versions must match. |
-| Fix/extra patches | `WildKernels/kernel_patches` | `70c394f16d82b0f85a4f07617630d82dde6d203c` | Contains the fix patches that match SUSFS `v2.4.0` + the pinned KSU tree. |
-| NoMount | `maxsteeel/nomount` | `6849f00a342b80338fb4398765f75f014dbcd557` | Kernel side and the userspace metamodule must match. |
+| Fix/extra patches | `WildKernels/kernel_patches` | `70c394f16d82b0f85a4f07617630d82dde6d203c` | Contains the fix patches that match SUSFS `v2.4.0` + the pinned KSU tree, plus `hide_adb`. |
 | Droidspaces patches | `WildKernels/kernel_patches` | same `70c394f` pin | OnePlus/SM8450-specific KABI fixes. |
 
 Derived values that must stay consistent:
@@ -49,7 +48,9 @@ Derived values that must stay consistent:
 - KernelSU manager versionCode uses the same formula, so the manager APK must be built from the
   same commit (`v3.4.2`).
 - SUSFS kernel patch and the `ksu_module_susfs` / `ksu_susfs` userspace must both be `v2.4.0`.
-- NoMount `CONFIG_NOMOUNT=y` kernel code and the NoMount metamodule must both be `6849f00`.
+
+NoMount is intentionally **not** part of this kernel. The user runs the upstream NoMount LKM
+from `maxsteeel/nomount` separately, so there is no NoMount pin, config or wiring here.
 
 ## Where the patches come from
 
@@ -58,6 +59,9 @@ All patches are applied in `Integrate root stack` in `.github/workflows/build.ym
 1. **SUSFS kernel-side** — copy `fs/*` and `include/linux/*` from the susfs4ksu tree, then apply
    `kernel_patches/50_add_susfs_in_gki-android12-5.10.patch` with `-p1 --fuzz=0`.
    It applies cleanly. There is no `fix_50` for 5.10; that file only exists for `android16-6.12`.
+   Immediately after SUSFS, apply `kernel_patches/common/hide_adb_jdwp_sockets.patch` (WildKernels
+   does the same). It needs the SUSFS files, and its `readdir.c` hunks only apply after the 50
+   patch, so keep this order.
 2. **Droidspaces** — three patches from `kernel_patches/common/droidspaces/`, the exact set
    WildKernels uses for `sm8450`/`sm8475` + `android12-5.10`:
    - `fix_sysvipc_kabi_bypass_a16-6.12_below.patch`
@@ -67,9 +71,8 @@ All patches are applied in `Integrate root stack` in `.github/workflows/build.ym
    `kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch`, then for every rejected file apply the
    matching `kernel_patches/next/susfs_fix_patches/v2.4.0/fix_<file>.patch`, then
    `overwrite_hook_mode.patch` and `ksu_toolkit.patch`.
-4. **Wiring** — symlink `KernelSU-Next/kernel` to `drivers/kernelsu` and `NoMount/kernel/src` to
-   `fs/nomount`; add `obj-$(CONFIG_KSU)` / `obj-$(CONFIG_NOMOUNT)` lines and the `source ".../Kconfig"`
-   lines before the final `endmenu`.
+4. **Wiring** — symlink `KernelSU-Next/kernel` to `drivers/kernelsu`; add `obj-$(CONFIG_KSU)` and the
+   `source "drivers/kernelsu/Kconfig"` line before the final `endmenu`.
 5. **Config** — append `root/config.fragment`, run `olddefconfig`, then verify the symbols after
    `syncconfig`.
 
@@ -128,12 +131,8 @@ Treat "update X" as a multi-part request. Do not bump one pin in isolation.
 
 ### "Update NoMount"
 
-1. Choose the new `maxsteeel/nomount` commit.
-2. Check `kernel/src/Makefile`, `kernel/src/Kconfig`, and that the in-kernel build still works
-   (`CONFIG_NOMOUNT=y`, not an LKM).
-3. Record the new commit count if the version string matters, and tell the user the metamodule must
-   be rebuilt from the same commit.
-4. Update `NOMOUNT_COMMIT`.
+NoMount is an external LKM and is not managed by this repository. Do not add a NoMount pin,
+`CONFIG_NOMOUNT`, `fs/nomount` wiring or a metamodule step back unless the user explicitly asks.
 
 ### "Update the kernel source"
 
@@ -157,9 +156,9 @@ must come from the stock `boot.img`.
   `syncconfig`. If a symbol is dropped, fix the fragment or its dependencies — do not remove the
   check.
 - **`CONFIG_CFI_CLANG=y`**: keep upstream `__nocfi` annotations when touching patched code.
-- **Full history for KSU/NoMount clones**: both derive versions from `git rev-list --count HEAD`.
+- **Full history for KSU clone**: it derives its version from `git rev-list --count HEAD`.
   A shallow clone reports the wrong version. Use `--filter=blob:none` (full history, small
-  download), never `--depth=1`, for these two.
+  download), never `--depth=1`.
 
 ## Common failure modes
 
@@ -168,7 +167,6 @@ must come from the stock `boot.img`.
 | `10_enable_susfs_for_ksu.patch` rejects a file with no `fix_*` | KSU-Next moved; pick a commit covered by the pinned `kernel_patches`, or update both together. |
 | Kernel builds but manager says "unsupported" | Kernel and manager were built from different KSU commits; versionCode mismatch. |
 | SUSFS present but `ksu_susfs` commands fail | Userspace module version does not match kernel SUSFS version. |
-| NoMount present but `nm` missing | Metamodule not installed or built from a different commit. |
 | Vendor module `disagrees about version of symbol` | Stock kernel was built from an unpublished commit + local changes; CRCs cannot match. Restore stock `boot.img`; do not "fix" by disabling `MODVERSIONS`. |
 | `root stack options were dropped` | A fragment symbol lost its dependency after `syncconfig`; inspect `out/.config` and the dependency, do not delete the check. |
 | AnyKernel3 refuses to flash | Device name not in `device.name*`; add it or set `do.devicecheck=0`. |
@@ -179,7 +177,7 @@ must come from the stock `boot.img`.
 2. Replay the integration offline against a local kernel tree and confirm:
    - all expected SUSFS rejects get fixed;
    - no `.rej` / `.orig` remain;
-   - `drivers/kernelsu` and `fs/nomount` symlinks resolve;
+   - `drivers/kernelsu` symlink resolves;
    - the `Kconfig` sources were inserted exactly once.
 3. Confirm `root/config.fragment` symbols match the verification list in the workflow.
 4. Run the workflow on `feature/kernelsu-susfs` with a pinned `kernel_ref` before claiming success.

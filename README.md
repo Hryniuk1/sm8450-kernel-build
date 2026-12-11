@@ -50,7 +50,7 @@ Important: `boot.img` must come from the same ROM build as the installed `vendor
 | `lto` | `full` | `full` — same as stock: full disk cleanup + 25 GB swap. `thin` — lighter: no disk cleanup and no swap (the runner already has ~90 GB free). |
 | `kernel_version` | `auto` | `auto` — take vermagic from `boot.img`. You can enter the string manually (as in `uname -r`); it must start with the base version from the `Makefile` (`5.10.269-`). Maximum length is 64 characters. |
 | `kernel_ref` | `lineage-24.0/latest` | Kernel source. Format `<branch>/<ref>`: `latest` is the branch HEAD, a hash is a specific commit. For example `lineage-24.0/latest` or `lineage-24.0/2bf2b19f15c0`. You may also pass just a branch (`lineage-24.0`) or just a SHA (full or short). |
-| `enable_root` | `true` | Integrate the pinned root stack: KernelSU-Next + SUSFS + NoMount + Droidspaces. `false` builds a plain `Image` without root components. |
+| `enable_root` | `true` | Integrate the pinned root stack: KernelSU-Next + SUSFS + Droidspaces. `false` builds a plain `Image` without root components. |
 
 `latest` is resolved to a concrete commit at run time, and that SHA is written to the run summary,
 so you can always see which exact code the kernel was built from. Short SHAs also work: the
@@ -61,7 +61,7 @@ compatibility with stock vendor modules, the second is the code to build from. W
 `latest`, the code may be newer than stock, so the chance of CRC mismatch in exported symbols is
 higher than when pinning a specific commit.
 
-## Root stack (KernelSU-Next + SUSFS + NoMount + Droidspaces)
+## Root stack (KernelSU-Next + SUSFS + Droidspaces)
 
 With `enable_root = true` (the default) the kernel gets these pinned components:
 
@@ -70,8 +70,11 @@ With `enable_root = true` (the default) the kernel gets these pinned components:
 | KernelSU-Next | `KernelSU-Next/KernelSU-Next`, branch `dev` | `51b6423` (`v3.4.2`, kernel version `33749`) |
 | SUSFS | `susfs4ksu`, branch `gki-android12-5.10` | `6205b1e` (`v2.4.0`) |
 | Fix/extra patches | `WildKernels/kernel_patches` | `70c394f` |
-| NoMount | `maxsteeel/nomount`, branch `dev` | `6849f00` |
 | Droidspaces | `kernel_patches/common/droidspaces` | set for `sm8450/sm8475` + `android12-5.10` |
+
+NoMount is **not** built into this kernel. Use the upstream NoMount LKM from
+`maxsteeel/nomount` and load it separately; this keeps the kernel side minimal and lets NoMount
+be updated without rebuilding the kernel.
 
 The commits are pinned in the workflow `env:`. This is intentional: WildKernels also keeps
 verified pins per component together with matching fix patches, rather than "main at build time".
@@ -88,6 +91,9 @@ or loses SUSFS functionality.
 The `50_add_susfs_in_gki-android12-5.10.patch` patch applies cleanly (`--fuzz=0`).
 A separate `fix_50` is not needed for 5.10: it only exists for `android16-6.12`.
 
+After SUSFS, the workflow also applies `common/hide_adb_jdwp_sockets.patch` from the same
+`kernel_patches` pin, mirroring WildKernels: it hides the `adbd`/JDWP unix sockets from app UIDs.
+
 ### Droidspaces
 
 For `sm8450`/`sm8475` + `android12-5.10`, WildKernels applies exactly three patches:
@@ -98,10 +104,9 @@ For `sm8450`/`sm8475` + `android12-5.10`, WildKernels applies exactly three patc
 
 ### NoMount
 
-NoMount is built into the kernel (`CONFIG_NOMOUNT=y`, `fs/nomount`), not as an LKM.
-For userspace you need the NoMount metamodule built from the same commit (`6849f00`) or one
-compatible with it — it is installed separately and is not part of AnyKernel3. Without the
-metamodule the kernel still works, but there is no way to configure redirections.
+NoMount is not part of this kernel. Install the upstream NoMount LKM (and its userspace
+metamodule/CLI) from `maxsteeel/nomount` separately. The kernel does not need to be rebuilt to
+update NoMount.
 
 ### SUSFS userspace
 
@@ -137,9 +142,8 @@ fails otherwise. The base (vermagic and `.config`) still comes from the stock `b
 1. `uname -r` — the string must match the stock vermagic.
 2. KernelSU-Next Manager `v3.4.2` must show KernelSU installed and version `33749`.
 3. Install the SUSFS `v2.4.0` module; check with `su -c 'ksu_susfs show'`.
-4. Install the NoMount metamodule (built from commit `6849f00`); check with `su -c 'nm'`.
-5. `lsmod` and `dmesg | grep -i 'disagrees about version'` — vendor modules must load without
-   CRC errors.
+4. `lsmod` and `dmesg | grep -i 'disagrees about version'` — vendor modules must load without
+   CRC errors. If you use NoMount, load the upstream LKM now and check `su -c 'nm'`.
 
 ## A note on vermagic and vendor modules
 

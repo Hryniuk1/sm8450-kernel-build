@@ -28,7 +28,7 @@ on:
 
       enable_root:
         type: boolean
-        description: "Integrate pinned KernelSU-Next + SUSFS + NoMount + Droidspaces. Off = stock-like Image."
+        description: "Integrate pinned KernelSU-Next + SUSFS + Droidspaces. Off = stock-like Image."
         required: true
         default: true
 
@@ -51,8 +51,6 @@ env:
   SUSFS_COMMIT: 6205b1e5c24710b3b07505a2e6984dbba7dcf6a6
   KERNEL_PATCHES_REPO: WildKernels/kernel_patches
   KERNEL_PATCHES_COMMIT: 70c394f16d82b0f85a4f07617630d82dde6d203c
-  NOMOUNT_REPO: maxsteeel/nomount
-  NOMOUNT_COMMIT: 6849f00a342b80338fb4398765f75f014dbcd557
 
 jobs:
   build:
@@ -298,13 +296,6 @@ jobs:
           test "$(git -C "$K/KernelSU-Next" rev-parse HEAD)" = "$KSU_NEXT_COMMIT" \
             || { echo "::error::KernelSU-Next is not at the pinned commit"; exit 1; }
 
-          # NoMount also reports a git commit count; keep its history too.
-          git clone --filter=blob:none -q \
-            "https://github.com/${NOMOUNT_REPO}.git" "$K/NoMount"
-          git -C "$K/NoMount" checkout -q "$NOMOUNT_COMMIT"
-          test "$(git -C "$K/NoMount" rev-parse HEAD)" = "$NOMOUNT_COMMIT" \
-            || { echo "::error::NoMount is not at the pinned commit"; exit 1; }
-
           fetch_pinned "$SUSFS_REPO" "$WORK/susfs4ksu" "$SUSFS_COMMIT"
           fetch_pinned "https://github.com/${KERNEL_PATCHES_REPO}.git" \
             "$WORK/kernel_patches" "$KERNEL_PATCHES_COMMIT"
@@ -322,6 +313,14 @@ jobs:
           test -n "$susfs_version" \
             || { echo "::error::cannot read SUSFS_VERSION"; exit 1; }
           echo "SUSFS $susfs_version"
+
+          # WildKernels applies this right after SUSFS. It hides the adbd/JDWP
+          # unix sockets from app UIDs. The patch needs the SUSFS files above,
+          # so it must stay in this order. Default fuzz is intentional: the
+          # readdir.c hunks apply with offsets on 5.10.
+          patch -d "$K" -p1 --forward --batch \
+            < "$KP/common/hide_adb_jdwp_sockets.patch"
+          echo "susfs extra: hide_adb_jdwp_sockets.patch"
 
           # ---- 2. Droidspaces patches (OnePlus SM8450/SM8475, android12-5.10) ----
           droidspaces_patches=(
@@ -383,35 +382,14 @@ jobs:
             mv "$K/drivers/Kconfig.tmp" "$K/drivers/Kconfig"
           fi
 
-          # ---- 5. wire NoMount into the tree (in-kernel, not an LKM) ----
-          ln -sfn ../NoMount/kernel/src "$K/fs/nomount"
-          test -f "$K/fs/nomount/nomount.c" \
-            || { echo "::error::fs/nomount symlink is broken"; exit 1; }
-          grep -q 'CONFIG_NOMOUNT' "$K/fs/Makefile" \
-            || printf '\nobj-$(CONFIG_NOMOUNT) += nomount/\n' >> "$K/fs/Makefile"
-          if ! grep -q 'source "fs/nomount/Kconfig"' "$K/fs/Kconfig"; then
-            awk '
-              /^endmenu/ { last = NR }
-              { line[NR] = $0 }
-              END {
-                for (i = 1; i <= NR; i++) {
-                  if (i == last) print "source \"fs/nomount/Kconfig\""
-                  print line[i]
-                }
-              }
-            ' "$K/fs/Kconfig" > "$K/fs/Kconfig.tmp"
-            mv "$K/fs/Kconfig.tmp" "$K/fs/Kconfig"
-          fi
-
-          # ---- 6. record versions for the summary ----
+          # ---- 5. record versions for the summary ----
           ksu_count="$(git -C "$K/KernelSU-Next" rev-list --count HEAD)"
           echo "KSU_VERSION=$((30000 + ksu_count))" >> "$GITHUB_ENV"
           echo "KSU_TAG=$(git -C "$K/KernelSU-Next" describe --tags --abbrev=0 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
           echo "SUSFS_VERSION=$susfs_version" >> "$GITHUB_ENV"
-          echo "NOMOUNT_VERSION=$(git -C "$K/NoMount" rev-list --count HEAD)" >> "$GITHUB_ENV"
           echo "DROIDSPACES_PATCHES=${droidspaces_patches[*]}" >> "$GITHUB_ENV"
 
-          echo "root stack integrated: KSU-Next ${KSU_NEXT_COMMIT}, SUSFS ${susfs_version}, NoMount ${NOMOUNT_COMMIT}"
+          echo "root stack integrated: KSU-Next ${KSU_NEXT_COMMIT}, SUSFS ${susfs_version}"
 
       - name: Restore clang tarball
         id: clang-cache
@@ -665,7 +643,7 @@ jobs:
               CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
               CONFIG_KSU_SUSFS_OPEN_REDIRECT CONFIG_KSU_SUSFS_SUS_MAP \
               CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER \
-              CONFIG_NOMOUNT CONFIG_SYSVIPC CONFIG_POSIX_MQUEUE \
+              CONFIG_SYSVIPC CONFIG_POSIX_MQUEUE \
               CONFIG_IPC_NS CONFIG_PID_NS CONFIG_USER_NS \
               CONFIG_DEVTMPFS CONFIG_OVERLAY_FS CONFIG_TMPFS_XATTR \
               CONFIG_TMPFS_POSIX_ACL CONFIG_MACVLAN CONFIG_IP_SET \
@@ -741,7 +719,6 @@ jobs:
             if [ -n "${KSU_VERSION:-}" ]; then
               echo "- KernelSU-Next: \`${KSU_TAG:-unknown}\` (version \`${KSU_VERSION}\`)"
               echo "- SUSFS: \`${SUSFS_VERSION:-unknown}\`"
-              echo "- NoMount: \`${NOMOUNT_COMMIT:0:12}\` (build \`${NOMOUNT_VERSION:-?}\`)"
               echo "- Droidspaces patches: \`${DROIDSPACES_PATCHES:-none}\`"
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"

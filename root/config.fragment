@@ -1,4 +1,4 @@
-# KernelSU-Next + SUSFS + NoMount + Droidspaces
+# KernelSU-Next + SUSFS + Droidspaces
 #
 # Appended to the stock .config before olddefconfig/syncconfig. Every symbol
 # here is checked after syncconfig by the "Configure kernel" step; a silently
@@ -19,9 +19,6 @@ CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
 CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
 CONFIG_KSU_SUSFS_SUS_MAP=y
 CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
-
-# --- NoMount ---------------------------------------------------------------
-CONFIG_NOMOUNT=y
 
 # --- Droidspaces -----------------------------------------------------------
 CONFIG_SYSVIPC=y
