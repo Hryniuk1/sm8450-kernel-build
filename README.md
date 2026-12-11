@@ -98,6 +98,6 @@ list in `anykernel/anykernel.sh`. Currently it contains: `RE5860`, `RMX3706`, `R
 
 ## Root stack
 
-This branch builds a plain `Image`. The KernelSU-Next + SUSFS + NoMount + Droidspaces stack lives
+This branch builds a plain `Image`. The KernelSU-Next + SUSFS + Droidspaces stack lives
 on the `feature/kernelsu-susfs` branch, behind the `enable_root` input. See `AGENTS.md` on that
 branch for component pins and update rules.

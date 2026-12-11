@@ -8,13 +8,13 @@ do not duplicate build instructions here.
 | Branch | Contents |
 |---|---|
 | `main` (this branch) | Plain GKI `Image`. No root stack, no `enable_root` input. |
-| `feature/kernelsu-susfs` | Adds `enable_root` and the pinned KernelSU-Next + SUSFS + NoMount + Droidspaces stack. |
+| `feature/kernelsu-susfs` | Adds `enable_root` and the pinned KernelSU-Next + SUSFS + Droidspaces stack. |
 
 Do not move root-stack work onto `main` unless the user explicitly asks. All root-stack changes
 belong on `feature/kernelsu-susfs`.
 
 **For the detailed component list, patch provenance, and the exact checks required when updating
-KernelSU-Next, SUSFS, `WildKernels/kernel_patches` or NoMount, read `AGENTS.md` on the
+KernelSU-Next, SUSFS or `WildKernels/kernel_patches`, read `AGENTS.md` on the
 `feature/kernelsu-susfs` branch.** This file only covers the plain-Image invariants.
 
 ## Repository layout
