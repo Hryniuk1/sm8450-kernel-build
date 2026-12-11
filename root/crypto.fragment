@@ -1,0 +1,20 @@
+# VeraCrypt / cryptsetup --type tcrypt support (AF_ALG)
+#
+# Appended only when the enable_crypto input is true. cryptsetup talks to the
+# kernel through AF_ALG, so the userspace API must be built in (=y): only
+# Image is produced, modules are not packaged and .ko files would be useless.
+# XTS/AES/SHA-256/SHA-512/CTR and DM_CRYPT are already =y in the stock config;
+# this fragment adds the userspace API and the remaining VeraCrypt set.
+# CONFIG_CRYPTO_USER_API is selected by the two API options, so it is not
+# listed here. CONFIG_CRYPTO_KUZNYECHIK does not exist in 5.10.
+
+# --- AF_ALG userspace interface --------------------------------------------
+CONFIG_CRYPTO_USER_API_SKCIPHER=y
+CONFIG_CRYPTO_USER_API_HASH=y
+
+# --- Additional VeraCrypt ciphers and hashes --------------------------------
+CONFIG_CRYPTO_RMD160=y
+CONFIG_CRYPTO_WP512=y
+CONFIG_CRYPTO_TWOFISH=y
+CONFIG_CRYPTO_SERPENT=y
+CONFIG_CRYPTO_CAMELLIA=y

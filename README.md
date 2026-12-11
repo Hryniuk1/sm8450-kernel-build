@@ -51,6 +51,7 @@ Important: `boot.img` must come from the same ROM build as the installed `vendor
 | `kernel_version` | `auto` | `auto` — take vermagic from `boot.img`. You can enter the string manually (as in `uname -r`); it must start with the base version from the `Makefile` (`5.10.269-`). Maximum length is 64 characters. |
 | `kernel_ref` | `lineage-24.0/latest` | Kernel source. Format `<branch>/<ref>`: `latest` is the branch HEAD, a hash is a specific commit. For example `lineage-24.0/latest` or `lineage-24.0/2bf2b19f15c0`. You may also pass just a branch (`lineage-24.0`) or just a SHA (full or short). |
 | `enable_root` | `true` | Integrate the pinned root stack: KernelSU-Next + SUSFS + Droidspaces. `false` builds a plain `Image` without root components. |
+| `enable_crypto` | `true` | Add AF_ALG crypto (`algif_skcipher`/`algif_hash`) and the full in-tree VeraCrypt cipher/hash set for `cryptsetup --type tcrypt`. `false` keeps the stock crypto config. |
 
 `latest` is resolved to a concrete commit at run time, and that SHA is written to the run summary,
 so you can always see which exact code the kernel was built from. Short SHAs also work: the
@@ -122,9 +123,42 @@ official release: a different manager version may refuse to work with this kerne
 
 ### Config
 
-`root/config.fragment` is appended to the stock `.config` before `olddefconfig`.
+`root/config.fragment` is appended to the stock `.config` before `olddefconfig` when
+`enable_root = true`; `root/crypto.fragment` is appended the same way when `enable_crypto = true`.
 After `syncconfig` the workflow verifies that the key `CONFIG_*=y` options were not dropped and
 fails otherwise. The base (vermagic and `.config`) still comes from the stock `boot.img`.
+
+## VeraCrypt / cryptsetup
+
+With `enable_crypto = true` (the default) the workflow appends `root/crypto.fragment` and verifies
+the symbols after `syncconfig`. This is config-only: no kernel patching is involved. It enables
+the AF_ALG userspace API that `cryptsetup --type tcrypt --veracrypt` needs:
+
+- `CONFIG_CRYPTO_USER_API_SKCIPHER=y` — `algif_skcipher` (the interface cryptsetup reports as
+  missing in `Required kernel crypto interface not available`);
+- `CONFIG_CRYPTO_USER_API_HASH=y` — `algif_hash`;
+- `CONFIG_CRYPTO_RMD160`, `CONFIG_CRYPTO_WP512`, `CONFIG_CRYPTO_TWOFISH`, `CONFIG_CRYPTO_SERPENT`,
+  `CONFIG_CRYPTO_CAMELLIA` — the remaining VeraCrypt ciphers and hashes.
+
+XTS/AES/SHA-256/SHA-512/CTR and `DM_CRYPT` are already `=y` in the stock config. Everything is
+built in (`=y`), not as a module, because only `Image` is packaged and modules are not built.
+`CONFIG_CRYPTO_USER` (netlink) is not required; `CONFIG_CRYPTO_USER_API` is selected by the two
+API options.
+
+With `enable_crypto = false` the stock crypto config is left untouched.
+
+Limitations:
+
+- `CONFIG_CRYPTO_KUZNYECHIK` does not exist in the 5.10 tree, so VeraCrypt volumes using
+  Kuznyechik cannot be opened.
+- `cryptsetup` itself is userspace; the kernel only provides `dm-crypt` and AF_ALG.
+
+Check after flashing:
+
+```bash
+grep -E 'xts\(aes\)|sha512|rmd160|wp512|twofish|serpent|camellia' /proc/crypto
+sudo cryptsetup open --type tcrypt --veracrypt /path/to/container my_vc
+```
 
 ## Artifacts
 

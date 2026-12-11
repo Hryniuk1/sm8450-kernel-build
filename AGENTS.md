@@ -10,7 +10,8 @@ here.
 | Path | Purpose |
 |---|---|
 | `.github/workflows/build.yml` | The whole build. Inputs, pinned `env:`, root-stack integration, config verification, packaging. |
-| `root/config.fragment` | Kernel options appended to the stock `.config` before `olddefconfig`. |
+| `root/config.fragment` | Kernel options appended to the stock `.config` before `olddefconfig` when `enable_root` is true. |
+| `root/crypto.fragment` | Crypto options appended the same way when `enable_crypto` is true. |
 | `config/.config` | Fallback config when the stock `boot.img` is unavailable. |
 | `anykernel/anykernel.sh` | AnyKernel3 template. `BLOCK=boot`, `do.modules=0`. |
 | `tools/update-boot-image.sh` | Uploads a new stock `boot.img` to the `stock-boot` release. |
@@ -23,7 +24,7 @@ Only `Image` is built. Modules, DTBs and `boot.img` are intentionally not produc
 | Branch | Contents |
 |---|---|
 | `main` | Plain GKI `Image`, no root stack. No `enable_root` input. |
-| `feature/kernelsu-susfs` | Adds `enable_root` and the pinned KernelSU-Next + SUSFS + Droidspaces stack. |
+| `feature/kernelsu-susfs` | Adds `enable_root` and `enable_crypto`, plus the pinned KernelSU-Next + SUSFS + Droidspaces stack. |
 
 Do not move root-stack work onto `main` unless the user explicitly asks. The feature branch is the
 place for all root-stack changes.
@@ -90,6 +91,24 @@ fix patch, the integration step must fail — do not `|| true` past it, and do n
 without understanding it. Rejects and `.orig` files are removed only after all fixes are applied,
 and the workflow asserts none remain.
 
+## Optional crypto (`enable_crypto`)
+
+`enable_crypto` is independent of `enable_root` and defaults to `true`. When it is on, the workflow
+appends `root/crypto.fragment` before `olddefconfig` and verifies the symbols after `syncconfig`.
+This is config-only: no patch is applied and no pinned component is involved.
+
+It exists for `cryptsetup --type tcrypt --veracrypt`, which needs AF_ALG rather than `dm-crypt`
+alone. The fragment enables `CRYPTO_USER_API_SKCIPHER`/`_HASH` and the remaining VeraCrypt
+ciphers/hashes (RMD160, WP512, Twofish, Serpent, Camellia). XTS/AES/SHA-256/SHA-512/CTR and
+`DM_CRYPT` are already `=y` in the stock config.
+
+Rules:
+
+- Use `=y`, never `=m`: only `Image` is packaged, modules are not built.
+- `CONFIG_CRYPTO_KUZNYECHIK` does not exist in 5.10; do not add it or claim Kuznyechik support.
+- Keep the symbol list in `root/crypto.fragment` and the verification list in the workflow in sync.
+- When `enable_crypto` is off, the stock crypto config must remain untouched.
+
 ## What to check when the user asks to update a component
 
 Treat "update X" as a multi-part request. Do not bump one pin in isolation.
@@ -155,6 +174,9 @@ must come from the stock `boot.img`.
 - **Config verification**: every `CONFIG_*=y` listed in `root/config.fragment` must survive
   `syncconfig`. If a symbol is dropped, fix the fragment or its dependencies — do not remove the
   check.
+- **Crypto gate**: `root/crypto.fragment` is appended only with `enable_crypto=true`, and every
+  symbol in it is verified after `syncconfig`. Keep the fragment and verification list in sync;
+  never use `=m` for these options because modules are not packaged.
 - **`CONFIG_CFI_CLANG=y`**: keep upstream `__nocfi` annotations when touching patched code.
 - **Full history for KSU clone**: it derives its version from `git rev-list --count HEAD`.
   A shallow clone reports the wrong version. Use `--filter=blob:none` (full history, small
@@ -169,6 +191,7 @@ must come from the stock `boot.img`.
 | SUSFS present but `ksu_susfs` commands fail | Userspace module version does not match kernel SUSFS version. |
 | Vendor module `disagrees about version of symbol` | Stock kernel was built from an unpublished commit + local changes; CRCs cannot match. Restore stock `boot.img`; do not "fix" by disabling `MODVERSIONS`. |
 | `root stack options were dropped` | A fragment symbol lost its dependency after `syncconfig`; inspect `out/.config` and the dependency, do not delete the check. |
+| `crypto options were dropped` / `cryptsetup` says the interface is unavailable | `algif_skcipher`/`algif_hash` are not `=y`; check `enable_crypto` and `out/.config`, do not switch to `=m`. |
 | AnyKernel3 refuses to flash | Device name not in `device.name*`; add it or set `do.devicecheck=0`. |
 
 ## Verification before pushing
@@ -179,7 +202,8 @@ must come from the stock `boot.img`.
    - no `.rej` / `.orig` remain;
    - `drivers/kernelsu` symlink resolves;
    - the `Kconfig` sources were inserted exactly once.
-3. Confirm `root/config.fragment` symbols match the verification list in the workflow.
+3. Confirm `root/config.fragment` and `root/crypto.fragment` symbols match their verification
+   lists in the workflow.
 4. Run the workflow on `feature/kernelsu-susfs` with a pinned `kernel_ref` before claiming success.
 
 ## Things not to commit

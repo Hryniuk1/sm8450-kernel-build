@@ -32,6 +32,12 @@ on:
         required: true
         default: true
 
+      enable_crypto:
+        type: boolean
+        description: "Add AF_ALG crypto for cryptsetup --type tcrypt (VeraCrypt) with the full in-tree cipher set. Off = stock crypto config."
+        required: true
+        default: true
+
 permissions:
   contents: read
 
@@ -69,6 +75,7 @@ jobs:
             echo "| kernel_version | \`${{ inputs.kernel_version }}\` |"
             echo "| kernel_ref | \`${{ inputs.kernel_ref }}\` |"
             echo "| enable_root | \`${{ inputs.enable_root }}\` |"
+            echo "| enable_crypto | \`${{ inputs.enable_crypto }}\` |"
             echo "| Free disk | $(df --output=avail -BG / | tail -1 | tr -dc '0-9')G |"
             echo ""
             echo "> $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
@@ -573,6 +580,14 @@ jobs:
             echo "root stack config: root/config.fragment"
           fi
 
+          # ---- optional crypto options ---------------------------------
+          # VeraCrypt / cryptsetup --type tcrypt talks to the kernel through
+          # AF_ALG. Independent of the root stack: a plain Image can carry it.
+          if [ "${{ inputs.enable_crypto }}" = "true" ]; then
+            cat root/crypto.fragment >> "$O/.config"
+            echo "crypto config: root/crypto.fragment"
+          fi
+
           "${MAKE[@]}" olddefconfig
 
           # base is just VERSION.PATCHLEVEL.SUBLEVEL, without localversion
@@ -658,6 +673,22 @@ jobs:
             echo "root stack config verified"
           fi
 
+          # ---- verify the optional crypto set survived kconfig ----------
+          if [ "${{ inputs.enable_crypto }}" = "true" ]; then
+            missing=()
+            for sym in \
+              CONFIG_CRYPTO_USER_API_SKCIPHER CONFIG_CRYPTO_USER_API_HASH \
+              CONFIG_CRYPTO_RMD160 CONFIG_CRYPTO_WP512 CONFIG_CRYPTO_TWOFISH \
+              CONFIG_CRYPTO_SERPENT CONFIG_CRYPTO_CAMELLIA; do
+              grep -qx "$sym=y" "$O/.config" || missing+=("$sym")
+            done
+            if [ "${#missing[@]}" -ne 0 ]; then
+              echo "::error::crypto options were dropped: ${missing[*]}"
+              exit 1
+            fi
+            echo "crypto config verified"
+          fi
+
           echo "$rel" > "$O/.kernelrelease"
           cp "$O/.config" "$O/.config.final"
           grep -E '^CONFIG_LTO|^# CONFIG_LTO|^CONFIG_LOCALVERSION|^# CONFIG_LOCALVERSION_AUTO' "$O/.config.final"
@@ -715,6 +746,7 @@ jobs:
             echo "- kernelrelease: \`$want\`"
             echo "- vermagic: \`$vermagic\`"
             echo "- LTO: \`${{ inputs.lto }}\`"
+            echo "- Crypto (AF_ALG/VeraCrypt): \`${{ inputs.enable_crypto }}\`"
             echo "- Image size: \`$(du -h out/Image | cut -f1)\`"
             if [ -n "${KSU_VERSION:-}" ]; then
               echo "- KernelSU-Next: \`${KSU_TAG:-unknown}\` (version \`${KSU_VERSION}\`)"
