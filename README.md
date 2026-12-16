@@ -6,7 +6,7 @@ Actions and packages it with AnyKernel3. Modules are not built.
 ## What gets built
 
 - Only `Image` (`make Image`) — no `modules`, `dtbs`, or `boot.img`.
-- Kernel: [`realme-GT-Neo5-Development/android_kernel_oneplus_sm8450`](https://github.com/realme-GT-Neo5-Development/android_kernel_oneplus_sm8450) (5.10.269, branch `lineage-24.0`).
+- Kernel: [`realme-GT-Neo5-Development/android_kernel_oneplus_sm8450`](https://github.com/realme-GT-Neo5-Development/android_kernel_oneplus_sm8450) (5.10.269, branch `lineage-23.2` — the branch carries the 24.x tree despite its name).
 - Repositories that the kernel tree symlinks to are cloned next to it:
   - `android_kernel_oneplus_sm8450-modules-oplus` → `sm8450-modules-oplus/`
   - `android_kernel_oneplus_sm8450-devicetrees` → `sm8450-devicetrees/`
@@ -49,7 +49,7 @@ Important: `boot.img` must come from the same ROM build as the installed `vendor
 |---|---|---|
 | `lto` | `full` | `full` — same as stock: full disk cleanup + 25 GB swap. `thin` — lighter: no disk cleanup and no swap (the runner already has ~90 GB free). |
 | `kernel_version` | `auto` | `auto` — take vermagic from `boot.img`. You can enter the string manually (as in `uname -r`); it must start with the base version from the `Makefile` (`5.10.269-`). Maximum length is 64 characters. |
-| `kernel_ref` | `lineage-24.0/latest` | Kernel source. Format `<branch>/<ref>`: `latest` is the branch HEAD, a hash is a specific commit. For example `lineage-24.0/latest` or `lineage-24.0/2bf2b19f15c0`. You may also pass just a branch (`lineage-24.0`) or just a SHA (full or short). |
+| `kernel_ref` | `lineage-23.2/latest` | Kernel source. Format `<branch>/<ref>`: `latest` is the branch HEAD, a hash is a specific commit. For example `lineage-23.2/latest` or `lineage-23.2/2bf2b19f15c0`. You may also pass just a branch (`lineage-23.2`) or just a SHA (full or short). |
 | `enable_root` | `true` | Integrate the pinned root stack: KernelSU-Next + SUSFS + Droidspaces. `false` builds a plain `Image` without root components. |
 | `enable_crypto` | `true` | Add AF_ALG crypto (`algif_skcipher`/`algif_hash`) and the full in-tree VeraCrypt cipher/hash set for `cryptsetup --type tcrypt`. `false` keeps the stock crypto config. |
 
