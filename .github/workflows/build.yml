@@ -22,9 +22,9 @@ on:
 
       kernel_ref:
         type: string
-        description: "Kernel source: <branch>/latest or <branch>/<commit> (e.g. lineage-24.0/latest)"
+        description: "Kernel source: <branch>/latest or <branch>/<commit> (e.g. lineage-23.2/latest)"
         required: true
-        default: "lineage-24.0/latest"
+        default: "lineage-23.2/latest"
 
 permissions:
   contents: read
@@ -33,7 +33,7 @@ env:
   KERNEL_REPO: realme-GT-Neo5-Development/android_kernel_oneplus_sm8450
   MODULES_REPO: realme-GT-Neo5-Development/android_kernel_oneplus_sm8450-modules-oplus
   DEVICETREES_REPO: realme-GT-Neo5-Development/android_kernel_oneplus_sm8450-devicetrees
-  KERNEL_BRANCH: lineage-24.0
+  KERNEL_BRANCH: lineage-23.2
   CLANG_TARBALL: "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android17-release/clang-r596125.tar.gz"
 
 jobs:
