@@ -95,6 +95,16 @@ All patches are applied in `Integrate root stack` in `.github/workflows/build.ym
 5. **Config** — append `root/config.fragment`, run `olddefconfig`, then verify the symbols after
    `syncconfig`.
 
+### Local SUSFS 50 compatibility patch (temporary)
+
+`root/patches/susfs_50_5.10.276_fix.patch` and the exact-reject handling in `Integrate root stack` exist only because the pinned SUSFS `50_add_susfs_in_gki-android12-5.10.patch` targets 5.10.269 and two hunks reject on 5.10.276 due to changed context.
+
+When updating SUSFS, `kernel_patches`, or the kernel source (`kernel_ref` / default kernel branch), re-evaluate it every time:
+
+- First try the pinned 50 patch alone with `--fuzz=0`. If it applies cleanly (newer SUSFS/`kernel_patches` carries the rebased hunks, or the tree matches the old context), delete `root/patches/susfs_50_5.10.276_fix.patch` and restore the workflow to a plain failing `patch --fuzz=0` call. Do not apply both.
+- If only the two known context hunks still reject (`fs/namespace.c` `MNT_UMOUNT` context and `fs/stat.c` `vfs_getattr()` error path), read the new hunks to confirm SUSFS semantics are unchanged, rebase the local patch, and update the exact-reject markers/checks in the workflow if needed.
+- If the reject set or reject contents differ, stop and inspect. Adapt deliberately only after understanding the new hunks; never blanket-ignore rejects or blindly delete `.rej` files.
+
 ### Why step 3 is not a plain `patch` call
 
 SUSFS `v2.4.0` predates the current KernelSU-Next `dev`. `10_enable_susfs_for_ksu.patch` rejects
@@ -151,9 +161,9 @@ Treat "update X" as a multi-part request. Do not bump one pin in isolation.
 2. Read `SUSFS_VERSION` from `include/linux/susfs.h` after applying the kernel patch.
 3. Check that `kernel_patches/next/susfs_fix_patches/<new version>/` exists. If it does not, the
    pinned `kernel_patches` commit must be updated first (see next section).
-4. Re-check `50_add_susfs_in_gki-android12-5.10.patch` with `--fuzz=0`. If only the 5.10.276
-   context hunks reject, rebase `root/patches/susfs_50_5.10.276_fix.patch` against the new
-   patch/tree; keep the exact-reject checks in the workflow. Re-read the new hunks before updating.
+4. Re-check `50_add_susfs_in_gki-android12-5.10.patch` with `--fuzz=0` and follow
+   `Local SUSFS 50 compatibility patch (temporary)` above: remove the local patch/workflow
+   special case if it now applies cleanly, or rebase it if only the known context hunks reject.
 5. Update the userspace expectation (`ksu_module_susfs` / `ksu_susfs` version) in the docs.
 
 ### "Update the fix patches" / `kernel_patches`
@@ -165,6 +175,10 @@ Treat "update X" as a multi-part request. Do not bump one pin in isolation.
    - `ksu_toolkit.patch`;
    - the three `common/droidspaces/*.patch` files used here (and remove the local
      `root/patches/fix_anon_dev_order_5.10.patch` once the new pin carries it);
+2. Check whether the new pin's SUSFS `50_add_susfs_in_gki-android12-5.10.patch` (or its fix
+   patches) resolves the 5.10.276 context rejects. If yes, remove
+   `root/patches/susfs_50_5.10.276_fix.patch` and restore plain `--fuzz=0` handling; if not,
+   see `Local SUSFS 50 compatibility patch (temporary)`.
 3. Diff the fix patches against the previous pin and read the changes. These patches touch KSU
    internals; a silent semantic change is worse than a build failure.
 4. Update `KERNEL_PATCHES_COMMIT`.
@@ -179,6 +193,11 @@ NoMount is an external LKM and is not managed by this repository. Do not add a N
 This is separate from the root stack. `kernel_ref` is a workflow input, not a pin. Only change the
 default if the user asks. Always keep `kernel_version=auto` behavior: vermagic and the base config
 must come from the stock `boot.img`.
+
+Kernel updates can change context for the pinned SUSFS patches. Re-check the SUSFS 50 patch against
+the target tree and follow `Local SUSFS 50 compatibility patch (temporary)` above: remove the local
+fix if it is no longer needed, rebase it if the same context hunks drift, and never ignore new
+rejects.
 
 ## Invariants — do not break these
 

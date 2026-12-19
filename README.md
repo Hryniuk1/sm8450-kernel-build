@@ -92,8 +92,9 @@ or loses SUSFS functionality.
 The `50_add_susfs_in_gki-android12-5.10.patch` patch targets 5.10.269. On 5.10.276 two hunks
 have stale context (`clone_mnt()` clears `MNT_UMOUNT`, `vfs_statx()` gained a `vfs_getattr()`
 error path). The workflow accepts only those two known rejects and completes them with
-`root/patches/susfs_50_5.10.276_fix.patch`; any other reject fails the build. A separate `fix_50`
-is not needed for 5.10: it only exists for `android16-6.12`.
+`root/patches/susfs_50_5.10.276_fix.patch`; any other reject fails the build. This local fix is
+temporary and must be removed once the pinned SUSFS patch applies cleanly on its own. A separate
+`fix_50` is not needed for 5.10: it only exists for `android16-6.12`.
 
 After SUSFS, the workflow also applies `common/hide_adb_jdwp_sockets.patch` from the same
 `kernel_patches` pin, mirroring WildKernels: it hides the `adbd`/JDWP unix sockets from app UIDs.
