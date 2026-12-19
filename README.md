@@ -6,7 +6,7 @@ Actions and packages it with AnyKernel3. Modules are not built.
 ## What gets built
 
 - Only `Image` (`make Image`) — no `modules`, `dtbs`, or `boot.img`.
-- Kernel: [`realme-GT-Neo5-Development/android_kernel_oneplus_sm8450`](https://github.com/realme-GT-Neo5-Development/android_kernel_oneplus_sm8450) (5.10.269, branch `lineage-23.2` — the branch carries the 24.x tree despite its name).
+- Kernel: [`realme-GT-Neo5-Development/android_kernel_oneplus_sm8450`](https://github.com/realme-GT-Neo5-Development/android_kernel_oneplus_sm8450) (5.10.276, branch `lineage-24.0`).
 - Repositories that the kernel tree symlinks to are cloned next to it:
   - `android_kernel_oneplus_sm8450-modules-oplus` → `sm8450-modules-oplus/`
   - `android_kernel_oneplus_sm8450-devicetrees` → `sm8450-devicetrees/`
@@ -48,8 +48,8 @@ Important: `boot.img` must come from the same ROM build as the installed `vendor
 | Parameter | Default | Meaning |
 |---|---|---|
 | `lto` | `full` | `full` — same as stock: full disk cleanup + 25 GB swap. `thin` — lighter: no disk cleanup and no swap (the runner already has ~90 GB free). |
-| `kernel_version` | `auto` | `auto` — take vermagic from `boot.img`. You can enter the string manually (as in `uname -r`); it must start with the base version from the `Makefile` (`5.10.269-`). Maximum length is 64 characters. |
-| `kernel_ref` | `lineage-23.2/latest` | Kernel source. Format `<branch>/<ref>`: `latest` is the branch HEAD, a hash is a specific commit. For example `lineage-23.2/latest` or `lineage-23.2/2bf2b19f15c0`. You may also pass just a branch (`lineage-23.2`) or just a SHA (full or short). |
+| `kernel_version` | `auto` | `auto` — take vermagic from `boot.img`. You can enter the string manually (as in `uname -r`); it must start with the base version from the `Makefile` (`5.10.276-`). Maximum length is 64 characters. |
+| `kernel_ref` | `lineage-24.0/latest` | Kernel source. Format `<branch>/<ref>`: `latest` is the branch HEAD, a hash is a specific commit. For example `lineage-24.0/latest` or `lineage-24.0/09e2725fdcbc`. You may also pass just a branch (`lineage-24.0`) or just a SHA (full or short). |
 
 `latest` is resolved to a concrete commit at run time, and that SHA is written to the run summary,
 so you can always see which exact code the kernel was built from. Short SHAs also work: the
