@@ -13,6 +13,7 @@ here.
 | `root/config.fragment` | Kernel options appended to the stock `.config` before `olddefconfig` when `enable_root` is true. |
 | `root/crypto.fragment` | Crypto options appended the same way when `enable_crypto` is true. |
 | `root/patches/fix_anon_dev_order_5.10.patch` | Local copy of the Droidspaces anon-dev numbering fix (postdates the `kernel_patches` pin). |
+| `root/patches/susfs_50_5.10.276_fix.patch` | Local rebase of the two SUSFS 50 hunks whose context changed in 5.10.276. |
 | `config/.config` | Fallback config when the stock `boot.img` is unavailable. |
 | `anykernel/anykernel.sh` | AnyKernel3 template. `BLOCK=boot`, `do.modules=0`. |
 | `tools/update-boot-image.sh` | Uploads a new stock `boot.img` to the `stock-boot` release. |
@@ -60,7 +61,13 @@ All patches are applied in `Integrate root stack` in `.github/workflows/build.ym
 
 1. **SUSFS kernel-side** — copy `fs/*` and `include/linux/*` from the susfs4ksu tree, then apply
    `kernel_patches/50_add_susfs_in_gki-android12-5.10.patch` with `-p1 --fuzz=0`.
-   It applies cleanly. There is no `fix_50` for 5.10; that file only exists for `android16-6.12`.
+   The pinned 50 patch targets 5.10.269. On 5.10.276 exactly two hunks reject because of context
+   changes: `fs/namespace.c` (`clone_mnt()` also clears `MNT_UMOUNT`) and `fs/stat.c`
+   (`vfs_statx()` gained a `vfs_getattr()` error path). The workflow permits only that exact
+   reject set (one known hunk per file, checked by markers), applies
+   `root/patches/susfs_50_5.10.276_fix.patch` with `--fuzz=0` to finish them, and fails on any
+   other reject. If the 50 patch applies cleanly (older tree), the local fix is skipped.
+   There is no upstream `fix_50` for 5.10; that file only exists for `android16-6.12`.
    Immediately after SUSFS, apply `kernel_patches/common/hide_adb_jdwp_sockets.patch` (WildKernels
    does the same). It needs the SUSFS files, and its `readdir.c` hunks only apply after the 50
    patch, so keep this order.
@@ -144,7 +151,9 @@ Treat "update X" as a multi-part request. Do not bump one pin in isolation.
 2. Read `SUSFS_VERSION` from `include/linux/susfs.h` after applying the kernel patch.
 3. Check that `kernel_patches/next/susfs_fix_patches/<new version>/` exists. If it does not, the
    pinned `kernel_patches` commit must be updated first (see next section).
-4. Re-check `50_add_susfs_in_gki-android12-5.10.patch` still applies with `--fuzz=0`.
+4. Re-check `50_add_susfs_in_gki-android12-5.10.patch` with `--fuzz=0`. If only the 5.10.276
+   context hunks reject, rebase `root/patches/susfs_50_5.10.276_fix.patch` against the new
+   patch/tree; keep the exact-reject checks in the workflow. Re-read the new hunks before updating.
 5. Update the userspace expectation (`ksu_module_susfs` / `ksu_susfs` version) in the docs.
 
 ### "Update the fix patches" / `kernel_patches`
@@ -199,6 +208,7 @@ must come from the stock `boot.img`.
 | Symptom | Likely cause |
 |---|---|
 | `10_enable_susfs_for_ksu.patch` rejects a file with no `fix_*` | KSU-Next moved; pick a commit covered by the pinned `kernel_patches`, or update both together. |
+| SUSFS 50 patch reports unexpected rejects | Kernel source drifted from the 5.10.276 context handled by `root/patches/susfs_50_5.10.276_fix.patch`; inspect the rejects, do not bypass the check. |
 | Kernel builds but manager says "unsupported" | Kernel and manager were built from different KSU commits; versionCode mismatch. |
 | SUSFS present but `ksu_susfs` commands fail | Userspace module version does not match kernel SUSFS version. |
 | Vendor module `disagrees about version of symbol` | Stock kernel was built from an unpublished commit + local changes; CRCs cannot match. Restore stock `boot.img`; do not "fix" by disabling `MODVERSIONS`. |

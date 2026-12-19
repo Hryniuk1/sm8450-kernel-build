@@ -313,8 +313,36 @@ jobs:
           # ---- 1. SUSFS kernel-side patch (gki-android12-5.10) ----
           cp "$SUSFS"/kernel_patches/fs/* "$K/fs/"
           cp "$SUSFS"/kernel_patches/include/linux/* "$K/include/linux/"
+          # The pinned 50 patch was written against 5.10.269. 5.10.276 changed
+          # the context of two hunks: clone_mnt() also clears MNT_UMOUNT and
+          # vfs_statx() gained a vfs_getattr() error path. Accept only exactly
+          # those two rejects, then finish them with the local rebased hunks.
+          set +e
           patch -d "$K" -p1 --forward --batch --fuzz=0 \
             < "$SUSFS/kernel_patches/50_add_susfs_in_gki-android12-5.10.patch"
+          susfs_50_rc=$?
+          set -e
+          susfs_50_rejects="$(cd "$K" && find . -name '*.rej' -printf '%P\n' | sort)"
+          if [ "$susfs_50_rc" -eq 0 ] && [ -z "$susfs_50_rejects" ]; then
+            echo "susfs: 50 patch applied cleanly"
+          elif [ "$susfs_50_rc" -eq 1 ] \
+            && [ "$susfs_50_rejects" = $'fs/namespace.c.rej\nfs/stat.c.rej' ]; then
+            # Each reject must be exactly the one known hunk, not an
+            # additional unrelated reject in the same file.
+            test "$(grep -c '^@@' "$K/fs/namespace.c.rej")" -eq 1
+            grep -q '^+.*VFSMOUNT_MNT_FLAGS_KSU_UNSHARED_MNT' "$K/fs/namespace.c.rej"
+            test "$(grep -c '^@@' "$K/fs/stat.c.rej")" -eq 1
+            grep -q '^+orig_flow:' "$K/fs/stat.c.rej"
+            grep -q '^+bypass_orig_flow:' "$K/fs/stat.c.rej"
+            patch -d "$K" -p1 --forward --batch --fuzz=0 \
+              < "$PWD/root/patches/susfs_50_5.10.276_fix.patch"
+            rm -f "$K/fs/namespace.c.rej" "$K/fs/stat.c.rej"
+            echo "susfs: 50 patch applied with 5.10.276 local hunk fixes"
+          else
+            echo "::error::unexpected rejects from SUSFS 50 patch (rc=$susfs_50_rc):"
+            printf '%s\n' "$susfs_50_rejects"
+            exit 1
+          fi
           susfs_version="$(sed -n 's/^#define SUSFS_VERSION "\(.*\)"/\1/p' \
             "$K/include/linux/susfs.h")"
           test -n "$susfs_version" \
