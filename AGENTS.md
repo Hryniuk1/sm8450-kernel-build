@@ -175,13 +175,13 @@ Treat "update X" as a multi-part request. Do not bump one pin in isolation.
    - `ksu_toolkit.patch`;
    - the three `common/droidspaces/*.patch` files used here (and remove the local
      `root/patches/fix_anon_dev_order_5.10.patch` once the new pin carries it);
-2. Check whether the new pin's SUSFS `50_add_susfs_in_gki-android12-5.10.patch` (or its fix
+3. Check whether the new pin's SUSFS `50_add_susfs_in_gki-android12-5.10.patch` (or its fix
    patches) resolves the 5.10.276 context rejects. If yes, remove
    `root/patches/susfs_50_5.10.276_fix.patch` and restore plain `--fuzz=0` handling; if not,
    see `Local SUSFS 50 compatibility patch (temporary)`.
-3. Diff the fix patches against the previous pin and read the changes. These patches touch KSU
+4. Diff the fix patches against the previous pin and read the changes. These patches touch KSU
    internals; a silent semantic change is worse than a build failure.
-4. Update `KERNEL_PATCHES_COMMIT`.
+5. Update `KERNEL_PATCHES_COMMIT`.
 
 ### "Update NoMount"
 
