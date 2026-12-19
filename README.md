@@ -101,7 +101,10 @@ For `sm8450`/`sm8475` + `android12-5.10`, WildKernels applies exactly three patc
 
 - `fix_sysvipc_kabi_bypass_a16-6.12_below.patch` — enables `SYSVIPC` without breaking module CRCs;
 - `fix_abi_padding_for_posix_mqueue.patch` — preserves the `user_struct` layout with `POSIX_MQUEUE`;
-- `0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch` — fixes the `oplus_bsp_midas` panic.
+- `0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch` — fixes the `oplus_bsp_midas` panic;
+- `fix_anon_dev_order_5.10.patch` — kept locally (from `kernel_patches` PR #99); gives devtmpfs and
+  mqueue high anon-dev minors so enabling the DS configs leaves the stock boot-time numbering of
+  the other pseudo filesystems unchanged and does not break Play Integrity.
 
 ### NoMount
 

@@ -341,6 +341,16 @@ jobs:
             echo "droidspaces: $p"
           done
 
+          # WildKernels PR #99 (kernel_patches 14baf6a): our stock config has
+          # DEVTMPFS and POSIX_MQUEUE off, but Droidspaces enables them. Without
+          # this patch devtmpfs/mqueue take anon dev minors before the other
+          # pseudo filesystems, shifting their stock numbers and breaking Play
+          # Integrity. It postdates the kernel_patches pin above, so it is
+          # carried locally and applied verbatim.
+          patch -d "$K" -p1 --forward --batch --fuzz=0 \
+            < "$PWD/root/patches/fix_anon_dev_order_5.10.patch"
+          echo "droidspaces: fix_anon_dev_order_5.10.patch (local)"
+
           # ---- 3. KernelSU-Next + SUSFS glue ----
           # SUSFS v2.4.0 was written against an older KSU-Next tree. The
           # official `dev` tip rejects a known set of hunks, and kernel_patches
@@ -394,7 +404,7 @@ jobs:
           echo "KSU_VERSION=$((30000 + ksu_count))" >> "$GITHUB_ENV"
           echo "KSU_TAG=$(git -C "$K/KernelSU-Next" describe --tags --abbrev=0 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
           echo "SUSFS_VERSION=$susfs_version" >> "$GITHUB_ENV"
-          echo "DROIDSPACES_PATCHES=${droidspaces_patches[*]}" >> "$GITHUB_ENV"
+          echo "DROIDSPACES_PATCHES=${droidspaces_patches[*]} fix_anon_dev_order_5.10.patch" >> "$GITHUB_ENV"
 
           echo "root stack integrated: KSU-Next ${KSU_NEXT_COMMIT}, SUSFS ${susfs_version}"
 
@@ -561,6 +571,22 @@ jobs:
           fi
           echo "config source: $config_src"
           echo "stock vermagic: ${stock_ver:-<unknown>}"
+
+          # ---- keep stock anon dev numbering ---------------------------
+          # The local Droidspaces anon-dev patch moves devtmpfs/mqueue to high
+          # anon dev minors so they do not shift the boot-time numbering of
+          # other pseudo filesystems. If stock already enabled one of them,
+          # that numbering was already part of stock; leave it alone.
+          if [ "${{ inputs.enable_root }}" = "true" ]; then
+            if grep -qx 'CONFIG_POSIX_MQUEUE=y' "$O/.config"; then
+              sed -i 's/FS_USERNS_MOUNT | FS_ANON_DEV_HIGH,/FS_USERNS_MOUNT,/' \
+                "$K/ipc/mqueue.c"
+            fi
+            if grep -qx 'CONFIG_DEVTMPFS=y' "$O/.config"; then
+              sed -i '/^[[:space:]]*\.fs_flags[[:space:]]*=[[:space:]]*FS_ANON_DEV_HIGH,$/d' \
+                "$K/drivers/base/devtmpfs.c"
+            fi
+          fi
 
           # ---- target version ------------------------------------------
           want="${{ inputs.kernel_version }}"

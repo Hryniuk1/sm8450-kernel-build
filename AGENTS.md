@@ -12,6 +12,7 @@ here.
 | `.github/workflows/build.yml` | The whole build. Inputs, pinned `env:`, root-stack integration, config verification, packaging. |
 | `root/config.fragment` | Kernel options appended to the stock `.config` before `olddefconfig` when `enable_root` is true. |
 | `root/crypto.fragment` | Crypto options appended the same way when `enable_crypto` is true. |
+| `root/patches/fix_anon_dev_order_5.10.patch` | Local copy of the Droidspaces anon-dev numbering fix (postdates the `kernel_patches` pin). |
 | `config/.config` | Fallback config when the stock `boot.img` is unavailable. |
 | `anykernel/anykernel.sh` | AnyKernel3 template. `BLOCK=boot`, `do.modules=0`. |
 | `tools/update-boot-image.sh` | Uploads a new stock `boot.img` to the `stock-boot` release. |
@@ -68,6 +69,16 @@ All patches are applied in `Integrate root stack` in `.github/workflows/build.ym
    - `fix_sysvipc_kabi_bypass_a16-6.12_below.patch`
    - `fix_abi_padding_for_posix_mqueue.patch`
    - `0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch`
+
+   Then apply `root/patches/fix_anon_dev_order_5.10.patch`, a verbatim copy of
+   `common/droidspaces/fix_anon_dev_order_5.10.patch` from `kernel_patches` `14baf6a` (PR #99).
+   It gives devtmpfs and mqueue high anon dev minors (`FS_ANON_DEV_HIGH`) so enabling
+   `DEVTMPFS`/`POSIX_MQUEUE` does not shift the stock boot-time numbering of the other pseudo
+   filesystems (which breaks Play Integrity). Our stock config has both off, so the patch is
+   always applied. In `Configure kernel`, the workflow removes the high-minor flag for a
+   filesystem if the stock `boot.img` config already had it enabled (`DEVTMPFS` or
+   `POSIX_MQUEUE`). When `KERNEL_PATCHES_COMMIT` moves to a commit containing this patch, apply it
+   from `$KP/common/droidspaces/` and delete the local copy.
 3. **KernelSU-Next + SUSFS glue** — apply susfs4ksu's
    `kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch`, then for every rejected file apply the
    matching `kernel_patches/next/susfs_fix_patches/v2.4.0/fix_<file>.patch`, then
@@ -143,7 +154,8 @@ Treat "update X" as a multi-part request. Do not bump one pin in isolation.
    - one `fix_*.patch` per rejected file;
    - `overwrite_hook_mode.patch`;
    - `ksu_toolkit.patch`;
-   - the three `common/droidspaces/*.patch` files used here.
+   - the three `common/droidspaces/*.patch` files used here (and remove the local
+     `root/patches/fix_anon_dev_order_5.10.patch` once the new pin carries it);
 3. Diff the fix patches against the previous pin and read the changes. These patches touch KSU
    internals; a silent semantic change is worse than a build failure.
 4. Update `KERNEL_PATCHES_COMMIT`.
