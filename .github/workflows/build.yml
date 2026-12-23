@@ -48,15 +48,18 @@ env:
   KERNEL_BRANCH: lineage-24.0
   CLANG_TARBALL: "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android17-release/clang-r596125.tar.gz"
 
-  # Pinned root stack. Every component is fetched at these exact commits and
-  # the SUSFS fix patches come from the matching kernel_patches pin, mirroring
-  # how WildKernels pairs verified component commits with their fix patches.
+  # Pinned root stack. Every component is fetched at these exact commits.
+  # KernelSU-Next/SUSFS glue fix patches come from Bouteillepleine/kernel_patches
+  # and are selected by the sha256 of the SUSFS enable patch. The WildKernels
+  # pin is kept for Droidspaces and hide_adb_jdwp_sockets.patch.
   KSU_NEXT_REPO: KernelSU-Next/KernelSU-Next
-  KSU_NEXT_COMMIT: 51b64237876f75905a448c64fdf7ee9079e08bf1
+  KSU_NEXT_COMMIT: 32cfed953ae8f23ad826f365c36edb3fd56417f0
   SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu.git
-  SUSFS_COMMIT: 6205b1e5c24710b3b07505a2e6984dbba7dcf6a6
+  SUSFS_COMMIT: 6f9968f20f0afa11a21f40ed159262c3b3881c73
   KERNEL_PATCHES_REPO: WildKernels/kernel_patches
   KERNEL_PATCHES_COMMIT: 70c394f16d82b0f85a4f07617630d82dde6d203c
+  SUSFS_FIX_PATCHES_REPO: Bouteillepleine/kernel_patches
+  SUSFS_FIX_PATCHES_COMMIT: bbdc053b718cf788001766a6d14865b2edbbd33c
 
 jobs:
   build:
@@ -306,9 +309,12 @@ jobs:
           fetch_pinned "$SUSFS_REPO" "$WORK/susfs4ksu" "$SUSFS_COMMIT"
           fetch_pinned "https://github.com/${KERNEL_PATCHES_REPO}.git" \
             "$WORK/kernel_patches" "$KERNEL_PATCHES_COMMIT"
+          fetch_pinned "https://github.com/${SUSFS_FIX_PATCHES_REPO}.git" \
+            "$WORK/susfs_fix_patches" "$SUSFS_FIX_PATCHES_COMMIT"
 
           SUSFS="$WORK/susfs4ksu"
           KP="$WORK/kernel_patches"
+          FIXKP="$WORK/susfs_fix_patches"
 
           # ---- 1. SUSFS kernel-side patch (gki-android12-5.10) ----
           cp "$SUSFS"/kernel_patches/fs/* "$K/fs/"
@@ -351,11 +357,32 @@ jobs:
 
           # WildKernels applies this right after SUSFS. It hides the adbd/JDWP
           # unix sockets from app UIDs. The patch needs the SUSFS files above,
-          # so it must stay in this order. Default fuzz is intentional: the
-          # readdir.c hunks apply with offsets on 5.10.
-          patch -d "$K" -p1 --forward --batch \
+          # so it must stay in this order. Its fs/susfs.c hunk targets an older
+          # susfs_is_inode_sus_path() shape; fail on anything but that one known
+          # reject and finish it with the local rebased hunk. Never let default
+          # fuzz place the socket check inside the inode->i_mapping guard.
+          set +e
+          patch -d "$K" -p1 --forward --batch --fuzz=0 \
             < "$KP/common/hide_adb_jdwp_sockets.patch"
-          echo "susfs extra: hide_adb_jdwp_sockets.patch"
+          hide_adb_rc=$?
+          set -e
+          hide_adb_rejects="$(cd "$K" && find . -name '*.rej' -printf '%P\n' | sort)"
+          if [ "$hide_adb_rc" -eq 0 ] && [ -z "$hide_adb_rejects" ]; then
+            echo "susfs extra: hide_adb_jdwp_sockets.patch"
+          elif [ "$hide_adb_rc" -eq 1 ] \
+            && [ "$hide_adb_rejects" = "fs/susfs.c.rej" ]; then
+            test "$(grep -c '^@@' "$K/fs/susfs.c.rej")" -eq 1
+            grep -q '^+.*S_ISSOCK(inode->i_mode)' "$K/fs/susfs.c.rej"
+            grep -q 'susfs_is_current_proc_umounted_app' "$K/fs/susfs.c.rej"
+            patch -d "$K" -p1 --forward --batch --fuzz=0 \
+              < "$PWD/root/patches/hide_adb_jdwp_sockets_susfs_fix.patch"
+            rm -f "$K/fs/susfs.c.rej"
+            echo "susfs extra: hide_adb_jdwp_sockets.patch with local fs/susfs.c hunk fix"
+          else
+            echo "::error::unexpected rejects from hide_adb_jdwp_sockets.patch (rc=$hide_adb_rc):"
+            printf '%s\n' "$hide_adb_rejects"
+            exit 1
+          fi
 
           # ---- 2. Droidspaces patches (OnePlus SM8450/SM8475, android12-5.10) ----
           droidspaces_patches=(
@@ -380,29 +407,54 @@ jobs:
           echo "droidspaces: fix_anon_dev_order_5.10.patch (local)"
 
           # ---- 3. KernelSU-Next + SUSFS glue ----
+          # Bouteillepleine's fix sets keep the SUSFS_VERSION name (still
+          # v2.4.0) while the enable patch changes, so select the set by the
+          # exact sha256 of 10_enable_susfs_for_ksu.patch. Newest set first,
+          # matching their verify-susfs-ksu workflow.
+          susfs_enable_patch="$SUSFS/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
+          susfs_enable_sha="$(sha256sum "$susfs_enable_patch" | cut -d' ' -f1)"
+          susfs_fix_set=""
+          for cand in $(ls -1 "$FIXKP/next/susfs_fix_patches" | sort -rV); do
+            sha_file="$FIXKP/next/susfs_fix_patches/$cand/enable_patch.sha256"
+            [ -f "$sha_file" ] || continue
+            if awk '{print $1}' "$sha_file" | grep -qxF "$susfs_enable_sha"; then
+              susfs_fix_set="$cand"
+              break
+            fi
+          done
+          test -n "$susfs_fix_set" \
+            || { echo "::error::no SUSFS fix set matches enable patch sha256 $susfs_enable_sha (SUSFS $susfs_version)"; exit 1; }
+          susfs_fix_dir="$FIXKP/next/susfs_fix_patches/$susfs_fix_set"
+          echo "susfs fix set: $susfs_fix_set (enable patch $susfs_enable_sha)"
+
           # SUSFS v2.4.0 was written against an older KSU-Next tree. The
-          # official `dev` tip rejects a known set of hunks, and kernel_patches
-          # ships exactly one fix per rejected file for the matching version.
+          # official `dev` tip rejects a known set of hunks, and the matching
+          # Bouteillepleine set ships exactly one fix per rejected file.
           (
             cd "$K/KernelSU-Next"
-            patch -p1 --forward --batch \
-              < "$SUSFS/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" || true
+            patch -p1 --forward --batch < "$susfs_enable_patch" || true
             for rej in $(find kernel -name '*.rej' -printf '%f\n' \
                          | sed 's/\.rej$//' | sort -u); do
-              fix="$KP/next/susfs_fix_patches/$susfs_version/fix_$rej.patch"
+              fix="$susfs_fix_dir/fix_$rej.patch"
               test -f "$fix" \
-                || { echo "::error::no SUSFS fix patch for $rej"; exit 1; }
-              patch -p1 --forward --batch < "$fix"
+                || { echo "::error::no SUSFS fix patch for $rej in $susfs_fix_set"; exit 1; }
+              patch -p1 --forward --batch --fuzz=0 < "$fix"
+              find kernel -name "$rej.rej" -delete
               echo "susfs fix: $rej"
             done
             for extra in overwrite_hook_mode.patch ksu_toolkit.patch; do
-              patch -p1 --forward --batch \
-                < "$KP/next/susfs_fix_patches/$susfs_version/$extra"
+              patch -p1 --forward --batch --fuzz=0 \
+                < "$susfs_fix_dir/$extra"
               echo "susfs extra: $extra"
             done
           )
 
           # No rejects/backups may survive into the build.
+          if [ -n "$(find "$K" -name '*.rej' -print -quit)" ]; then
+            echo "::error::patch rejects remain:"
+            find "$K" -name '*.rej' -printf '%P\n'
+            exit 1
+          fi
           find "$K" \( -name '*.rej' -o -name '*.orig' \) -delete
           test -z "$(find "$K" \( -name '*.rej' -o -name '*.orig' \) -print -quit)" \
             || { echo "::error::patch rejects remain"; exit 1; }
@@ -432,9 +484,10 @@ jobs:
           echo "KSU_VERSION=$((30000 + ksu_count))" >> "$GITHUB_ENV"
           echo "KSU_TAG=$(git -C "$K/KernelSU-Next" describe --tags --abbrev=0 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
           echo "SUSFS_VERSION=$susfs_version" >> "$GITHUB_ENV"
+          echo "SUSFS_FIX_SET=$susfs_fix_set" >> "$GITHUB_ENV"
           echo "DROIDSPACES_PATCHES=${droidspaces_patches[*]} fix_anon_dev_order_5.10.patch" >> "$GITHUB_ENV"
 
-          echo "root stack integrated: KSU-Next ${KSU_NEXT_COMMIT}, SUSFS ${susfs_version}"
+          echo "root stack integrated: KSU-Next ${KSU_NEXT_COMMIT}, SUSFS ${susfs_version}, fix set ${susfs_fix_set}"
 
       - name: Restore clang tarball
         id: clang-cache
@@ -805,6 +858,7 @@ jobs:
             if [ -n "${KSU_VERSION:-}" ]; then
               echo "- KernelSU-Next: \`${KSU_TAG:-unknown}\` (version \`${KSU_VERSION}\`)"
               echo "- SUSFS: \`${SUSFS_VERSION:-unknown}\`"
+              echo "- SUSFS fix set: \`${SUSFS_FIX_SET:-unknown}\`"
               echo "- Droidspaces patches: \`${DROIDSPACES_PATCHES:-none}\`"
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"

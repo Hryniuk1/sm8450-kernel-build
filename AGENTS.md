@@ -14,6 +14,7 @@ here.
 | `root/crypto.fragment` | Crypto options appended the same way when `enable_crypto` is true. |
 | `root/patches/fix_anon_dev_order_5.10.patch` | Local copy of the Droidspaces anon-dev numbering fix (postdates the `kernel_patches` pin). |
 | `root/patches/susfs_50_5.10.276_fix.patch` | Local rebase of the two SUSFS 50 hunks whose context changed in 5.10.276. |
+| `root/patches/hide_adb_jdwp_sockets_susfs_fix.patch` | Local rebase of the `hide_adb_jdwp_sockets.patch` `fs/susfs.c` hunk for the SUSFS v2.4.0 `susfs_is_inode_sus_path()` shape. |
 | `config/.config` | Fallback config when the stock `boot.img` is unavailable. |
 | `anykernel/anykernel.sh` | AnyKernel3 template. `BLOCK=boot`, `do.modules=0`. |
 | `tools/update-boot-image.sh` | Uploads a new stock `boot.img` to the `stock-boot` release. |
@@ -40,17 +41,23 @@ commit will silently invalidate them.
 
 | Component | Repo | Pin | Why pinned |
 |---|---|---|---|
-| KernelSU-Next | `KernelSU-Next/KernelSU-Next` | `51b64237876f75905a448c64fdf7ee9079e08bf1` (`v3.4.2`, kernel version `33749`) | Kernel and manager versions must match; the version is derived from git history. |
-| SUSFS | `https://gitlab.com/simonpunk/susfs4ksu.git` | `6205b1e5c24710b3b07505a2e6984dbba7dcf6a6` (`v2.4.0`, branch `gki-android12-5.10`) | Kernel patch and userspace module versions must match. |
-| Fix/extra patches | `WildKernels/kernel_patches` | `70c394f16d82b0f85a4f07617630d82dde6d203c` | Contains the fix patches that match SUSFS `v2.4.0` + the pinned KSU tree, plus `hide_adb`. |
-| Droidspaces patches | `WildKernels/kernel_patches` | same `70c394f` pin | OnePlus/SM8450-specific KABI fixes. |
+| KernelSU-Next | `KernelSU-Next/KernelSU-Next` | `32cfed953ae8f23ad826f365c36edb3fd56417f0` (kernel version `33768`; newest tag still `v3.4.2` but it is not at the pin) | Kernel and manager versions must match; the version is derived from git history. |
+| SUSFS | `https://gitlab.com/simonpunk/susfs4ksu.git` | `6f9968f20f0afa11a21f40ed159262c3b3881c73` (`v2.4.0`, branch `gki-android12-5.10`) | Kernel patch and userspace module versions must match. |
+| SUSFS fix/extra patches | `Bouteillepleine/kernel_patches` | `bbdc053b718cf788001766a6d14865b2edbbd33c` | `next/susfs_fix_patches/v2.4.0-d76cbfa` is the set keyed to SUSFS enable patch sha256 `c4781ce4…`. |
+| Droidspaces + hide_adb patches | `WildKernels/kernel_patches` | `70c394f16d82b0f85a4f07617630d82dde6d203c` | OnePlus/SM8450 KABI fixes and `common/hide_adb_jdwp_sockets.patch`. |
 
 Derived values that must stay consistent:
 
-- KernelSU kernel version = `30000 + git rev-list --count HEAD` = **33749** at the pin.
+- KernelSU kernel version = `30000 + git rev-list --count HEAD` = **33768** at the pin
+  (`32cfed95`, 3768 commits).
 - KernelSU manager versionCode uses the same formula, so the manager APK must be built from the
-  same commit (`v3.4.2`).
-- SUSFS kernel patch and the `ksu_module_susfs` / `ksu_susfs` userspace must both be `v2.4.0`.
+  same commit (`32cfed95`, versionCode `33768`). The `v3.4.2` tag is an older ancestor; do not
+  assume its release APK matches.
+- SUSFS kernel patch and the `ksu_module_susfs` / `ksu_susfs` userspace must both be `v2.4.0`
+  from the pinned SUSFS tree.
+- Bouteillepleine's fix-set directory is chosen by the sha256 of
+  `kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch` (`c4781ce4…`), not only by
+  `SUSFS_VERSION`: newer SUSFS commits still report `v2.4.0`.
 
 NoMount is intentionally **not** part of this kernel. The user runs the upstream NoMount LKM
 from `maxsteeel/nomount` separately, so there is no NoMount pin, config or wiring here.
@@ -68,9 +75,18 @@ All patches are applied in `Integrate root stack` in `.github/workflows/build.ym
    `root/patches/susfs_50_5.10.276_fix.patch` with `--fuzz=0` to finish them, and fails on any
    other reject. If the 50 patch applies cleanly (older tree), the local fix is skipped.
    There is no upstream `fix_50` for 5.10; that file only exists for `android16-6.12`.
-   Immediately after SUSFS, apply `kernel_patches/common/hide_adb_jdwp_sockets.patch` (WildKernels
-   does the same). It needs the SUSFS files, and its `readdir.c` hunks only apply after the 50
-   patch, so keep this order.
+   The current 50 patch moved `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS` filtering from
+   `kernel/kallsyms.c` to compile-time `scripts/kallsyms.c` + `scripts/link-vmlinux.sh`; both
+   hunks apply cleanly on 5.10.276 and the config symbol is unchanged.
+   Immediately after SUSFS, apply `common/hide_adb_jdwp_sockets.patch` from the WildKernels pin.
+   It needs the SUSFS files, and its `readdir.c` hunks only apply after the 50 patch, so keep this
+   order. Apply it with `--fuzz=0`: its `fs/susfs.c` hunk targets an older
+   `susfs_is_inode_sus_path()` that had a `susfs_is_current_proc_umounted_app()` early return,
+   whereas SUSFS v2.4.0 has a uid guard and `inode->i_mapping` guard instead. Default fuzz would
+   silently insert the adbd socket check inside the `if (!inode->i_mapping)` block, so the workflow
+   accepts only that single known reject and places the block with
+   `root/patches/hide_adb_jdwp_sockets_susfs_fix.patch` (after the uid guard, before the mapping
+   check). If the upstream patch applies cleanly, the local fix is skipped.
 2. **Droidspaces** — three patches from `kernel_patches/common/droidspaces/`, the exact set
    WildKernels uses for `sm8450`/`sm8475` + `android12-5.10`:
    - `fix_sysvipc_kabi_bypass_a16-6.12_below.patch`
@@ -86,10 +102,13 @@ All patches are applied in `Integrate root stack` in `.github/workflows/build.ym
    filesystem if the stock `boot.img` config already had it enabled (`DEVTMPFS` or
    `POSIX_MQUEUE`). When `KERNEL_PATCHES_COMMIT` moves to a commit containing this patch, apply it
    from `$KP/common/droidspaces/` and delete the local copy.
-3. **KernelSU-Next + SUSFS glue** — apply susfs4ksu's
-   `kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch`, then for every rejected file apply the
-   matching `kernel_patches/next/susfs_fix_patches/v2.4.0/fix_<file>.patch`, then
-   `overwrite_hook_mode.patch` and `ksu_toolkit.patch`.
+3. **KernelSU-Next + SUSFS glue** — compute the sha256 of susfs4ksu's
+   `kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch`, select the Bouteillepleine fix set
+   whose `next/susfs_fix_patches/<set>/enable_patch.sha256` contains it (newest first, matching
+   their workflow), apply the enable patch, then for every rejected file apply
+   `fix_<file>.patch` with `--fuzz=0`, then `overwrite_hook_mode.patch` and `ksu_toolkit.patch`
+   with `--fuzz=0`. Do not apply `preinit_close_fd.patch` or `fastbootd_input_hook.patch`; they
+   belong to Bouteillepleine's builder stack and are already present or unrelated here.
 4. **Wiring** — symlink `KernelSU-Next/kernel` to `drivers/kernelsu`; add `obj-$(CONFIG_KSU)` and the
    `source "drivers/kernelsu/Kconfig"` line before the final `endmenu`.
 5. **Config** — append `root/config.fragment`, run `olddefconfig`, then verify the symbols after
@@ -105,19 +124,39 @@ When updating SUSFS, `kernel_patches`, or the kernel source (`kernel_ref` / defa
 - If only the two known context hunks still reject (`fs/namespace.c` `MNT_UMOUNT` context and `fs/stat.c` `vfs_getattr()` error path), read the new hunks to confirm SUSFS semantics are unchanged, rebase the local patch, and update the exact-reject markers/checks in the workflow if needed.
 - If the reject set or reject contents differ, stop and inspect. Adapt deliberately only after understanding the new hunks; never blanket-ignore rejects or blindly delete `.rej` files.
 
+### Local hide_adb compatibility patch (temporary)
+
+`root/patches/hide_adb_jdwp_sockets_susfs_fix.patch` and the exact-reject handling around
+`common/hide_adb_jdwp_sockets.patch` exist because the WildKernels patch was cut against an older
+`fs/susfs.c`. In SUSFS v2.4.0 `susfs_is_inode_sus_path()` no longer has the
+`if (!susfs_is_current_proc_umounted_app())` early return the patch expects. Applying it with
+default fuzz is dangerous: it reports success but inserts the adbd socket check inside the
+`if (!inode->i_mapping)` guard where it is effectively dead. The workflow therefore requires
+`--fuzz=0`, permits only the one `fs/susfs.c.rej` hunk, checks its markers, and applies the local
+hunk after the uid guard and before the `inode->i_mapping` check.
+
+When updating SUSFS or the WildKernels `kernel_patches` pin, re-evaluate this first:
+
+- If `hide_adb_jdwp_sockets.patch` applies cleanly with `--fuzz=0`, delete the local patch and its
+  workflow special case.
+- If only `fs/susfs.c` rejects because `susfs_is_inode_sus_path()` drifted, verify the intended
+  placement and rebase the local hunk. Never restore default fuzz.
+- If any other file rejects, stop and inspect; the patch needs a deliberate rebase.
+
 ### Why step 3 is not a plain `patch` call
 
-SUSFS `v2.4.0` predates the current KernelSU-Next `dev`. `10_enable_susfs_for_ksu.patch` rejects
-exactly these files on the pinned KSU tree:
+SUSFS `v2.4.0` predates the current KernelSU-Next `dev`. `10_enable_susfs_for_ksu.patch`
+(sha256 `c4781ce4…`) rejects exactly these files on the pinned KSU tree:
 
 `core/init.c`, `feature/kernel_umount.c`, `feature/sucompat.c`, `hook/setuid_hook.c`, `Kbuild`,
-`selinux/rules.c`, `supercall/dispatch.c`, `supercall/supercall.c`.
+`manager/pkg_observer.c`, `selinux/rules.c`, `supercall/dispatch.c`, `supercall/supercall.c`.
 
-Each has a matching `fix_*.patch` under
-`kernel_patches/next/susfs_fix_patches/v2.4.0/`. If a new reject appears that has no matching
-fix patch, the integration step must fail — do not `|| true` past it, and do not delete the reject
-without understanding it. Rejects and `.orig` files are removed only after all fixes are applied,
-and the workflow asserts none remain.
+Each has a matching `fix_*.patch` under Bouteillepleine's
+`next/susfs_fix_patches/v2.4.0-d76cbfa/`, selected by the enable patch sha256 (not by
+`SUSFS_VERSION` alone). If the selector finds no set, or a reject has no matching fix patch, the
+integration step must fail — do not `|| true` past it, and do not delete the reject without
+understanding it. Rejects and `.orig` files are removed only after all fixes are applied, and the
+workflow asserts none remain before deleting the `.orig` backups.
 
 ## Optional crypto (`enable_crypto`)
 
@@ -145,43 +184,60 @@ Treat "update X" as a multi-part request. Do not bump one pin in isolation.
 
 1. Pick the new commit on `KernelSU-Next/KernelSU-Next` (`dev`; the old `next` branch no longer exists).
 2. Record the new kernel version: `30000 + git rev-list --count <commit>`. Tell the user which
-   manager APK version that corresponds to.
+   manager APK versionCode that corresponds to (build the manager from the same commit).
 3. Re-run the integration offline against the kernel tree and list the files rejected by
    `10_enable_susfs_for_ksu.patch`.
-4. Compare that reject list with `kernel_patches/next/susfs_fix_patches/v2.4.0/`:
+4. Compare that reject list with the Bouteillepleine fix set selected by the enable patch sha256
+   (`next/susfs_fix_patches/<set>/enable_patch.sha256`):
    - every reject needs a `fix_<file>.patch`;
-   - if any is missing, the update is blocked until either kernel_patches ships a matching fix or
+   - if any is missing, the update is blocked until either Bouteillepleine ships a matching fix or
      the KSU commit is chosen differently.
-5. Check whether the SUSFS version (and therefore the fix-patch directory) needs to move too.
+5. Check whether the SUSFS enable patch sha256 (and therefore the fix-set directory) changed too.
 6. Update `KSU_NEXT_COMMIT`, and update `README.md` + this file with the new commit/version.
 
 ### "Update SUSFS"
 
 1. Choose the susfs4ksu commit on the `gki-android12-5.10` branch.
 2. Read `SUSFS_VERSION` from `include/linux/susfs.h` after applying the kernel patch.
-3. Check that `kernel_patches/next/susfs_fix_patches/<new version>/` exists. If it does not, the
-   pinned `kernel_patches` commit must be updated first (see next section).
+3. Compute the sha256 of `kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch` and select the
+   Bouteillepleine fix set whose `enable_patch.sha256` lists it. If none matches, update the
+   Bouteillepleine pin first (see next section).
 4. Re-check `50_add_susfs_in_gki-android12-5.10.patch` with `--fuzz=0` and follow
    `Local SUSFS 50 compatibility patch (temporary)` above: remove the local patch/workflow
    special case if it now applies cleanly, or rebase it if only the known context hunks reject.
-5. Update the userspace expectation (`ksu_module_susfs` / `ksu_susfs` version) in the docs.
+5. Re-check `hide_adb_jdwp_sockets.patch` with `--fuzz=0` and follow
+   `Local hide_adb compatibility patch (temporary)` above.
+6. Update the userspace expectation (`ksu_module_susfs` / `ksu_susfs` version) in the docs.
 
 ### "Update the fix patches" / `kernel_patches`
 
-1. Choose the new `WildKernels/kernel_patches` commit.
-2. Verify it contains `next/susfs_fix_patches/v2.4.0/` (or the version you are moving to) with:
-   - one `fix_*.patch` per rejected file;
-   - `overwrite_hook_mode.patch`;
-   - `ksu_toolkit.patch`;
-   - the three `common/droidspaces/*.patch` files used here (and remove the local
-     `root/patches/fix_anon_dev_order_5.10.patch` once the new pin carries it);
-3. Check whether the new pin's SUSFS `50_add_susfs_in_gki-android12-5.10.patch` (or its fix
-   patches) resolves the 5.10.276 context rejects. If yes, remove
-   `root/patches/susfs_50_5.10.276_fix.patch` and restore plain `--fuzz=0` handling; if not,
-   see `Local SUSFS 50 compatibility patch (temporary)`.
+There are two patch sources:
+
+- **`Bouteillepleine/kernel_patches`** provides `next/susfs_fix_patches/<set>/` for
+  KernelSU-Next + SUSFS glue.
+- **`WildKernels/kernel_patches`** provides `common/droidspaces/*.patch` and
+  `common/hide_adb_jdwp_sockets.patch`.
+
+When updating Bouteillepleine:
+
+1. Choose the new `Bouteillepleine/kernel_patches` commit.
+2. Verify it contains a set whose `enable_patch.sha256` matches our pinned SUSFS enable patch.
+3. Verify that set contains one `fix_*.patch` per rejected file, plus `overwrite_hook_mode.patch`
+   and `ksu_toolkit.patch`. Do not add builder-only `preinit_close_fd.patch` or
+   `fastbootd_input_hook.patch`.
 4. Diff the fix patches against the previous pin and read the changes. These patches touch KSU
    internals; a silent semantic change is worse than a build failure.
-5. Update `KERNEL_PATCHES_COMMIT`.
+5. Update `SUSFS_FIX_PATCHES_COMMIT`.
+
+When updating WildKernels:
+
+1. Choose the new `WildKernels/kernel_patches` commit.
+2. Verify it still contains the three `common/droidspaces/*.patch` files used here (and remove
+   the local `root/patches/fix_anon_dev_order_5.10.patch` once the new pin carries it) and
+   `common/hide_adb_jdwp_sockets.patch`.
+3. Re-check `hide_adb_jdwp_sockets.patch` with `--fuzz=0`; remove or rebase the local
+   `fs/susfs.c` hunk per `Local hide_adb compatibility patch (temporary)`.
+4. Update `KERNEL_PATCHES_COMMIT`.
 
 ### "Update NoMount"
 

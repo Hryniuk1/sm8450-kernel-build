@@ -68,26 +68,32 @@ With `enable_root = true` (the default) the kernel gets these pinned components:
 
 | Component | Source | Pin |
 |---|---|---|
-| KernelSU-Next | `KernelSU-Next/KernelSU-Next`, branch `dev` | `51b6423` (`v3.4.2`, kernel version `33749`) |
-| SUSFS | `susfs4ksu`, branch `gki-android12-5.10` | `6205b1e` (`v2.4.0`) |
-| Fix/extra patches | `WildKernels/kernel_patches` | `70c394f` |
-| Droidspaces | `kernel_patches/common/droidspaces` | set for `sm8450/sm8475` + `android12-5.10` |
+| KernelSU-Next | `KernelSU-Next/KernelSU-Next`, branch `dev` | `32cfed9` (kernel/manager version `33768`) |
+| SUSFS | `susfs4ksu`, branch `gki-android12-5.10` | `6f9968f` (`v2.4.0`) |
+| SUSFS fix/extra patches | `Bouteillepleine/kernel_patches` | `bbdc053` (fix set `v2.4.0-d76cbfa`) |
+| Droidspaces + `hide_adb` | `WildKernels/kernel_patches` | `70c394f` (Droidspaces set for `sm8450/sm8475` + `android12-5.10`) |
 
 NoMount is **not** built into this kernel. Use the upstream NoMount LKM from
 `maxsteeel/nomount` and load it separately; this keeps the kernel side minimal and lets NoMount
-be updated without rebuilding the kernel.
+be updated without rebuilding the kernel. `hide_adb_jdwp_sockets.patch` is a separate patch and
+is not NoMount.
 
-The commits are pinned in the workflow `env:`. This is intentional: WildKernels also keeps
-verified pins per component together with matching fix patches, rather than "main at build time".
+The commits are pinned in the workflow `env:`. This is intentional: the KernelSU-Next + SUSFS
+fix patches must match the exact SUSFS enable patch and KernelSU-Next tree, rather than "main at
+build time".
 
-### Why the WildKernels fix patches are needed
+### Why the Bouteillepleine fix patches are needed
 
 SUSFS `v2.4.0` was written against an older KernelSU-Next. On the official `dev` branch the
-`10_enable_susfs_for_ksu.patch` patch rejects 8 hunks: `init.c`, `kernel_umount.c`,
-`sucompat.c`, `setuid_hook.c`, `Kbuild`, `rules.c`, `dispatch.c`, `supercall.c`.
-For each of them there is a matching `fix_*.patch` in `next/susfs_fix_patches/v2.4.0/`, plus
-`overwrite_hook_mode.patch` and `ksu_toolkit.patch`. Without them the tree either does not build
-or loses SUSFS functionality.
+`10_enable_susfs_for_ksu.patch` patch rejects 9 files: `init.c`, `kernel_umount.c`,
+`sucompat.c`, `setuid_hook.c`, `Kbuild`, `pkg_observer.c`, `rules.c`, `dispatch.c`,
+`supercall.c`. For each of them there is a matching `fix_*.patch` in Bouteillepleine's
+`next/susfs_fix_patches/v2.4.0-d76cbfa/`, plus `overwrite_hook_mode.patch` and
+`ksu_toolkit.patch`. Without them the tree either does not build or loses SUSFS functionality.
+
+The fix set is selected by the sha256 of SUSFS's `10_enable_susfs_for_ksu.patch`, not only by
+`SUSFS_VERSION` (newer SUSFS commits still report `v2.4.0`). If no set matches or a rejected file
+has no fix patch, the build fails instead of ignoring the reject.
 
 The `50_add_susfs_in_gki-android12-5.10.patch` patch targets 5.10.269. On 5.10.276 two hunks
 have stale context (`clone_mnt()` clears `MNT_UMOUNT`, `vfs_statx()` gained a `vfs_getattr()`
@@ -96,8 +102,14 @@ error path). The workflow accepts only those two known rejects and completes the
 temporary and must be removed once the pinned SUSFS patch applies cleanly on its own. A separate
 `fix_50` is not needed for 5.10: it only exists for `android16-6.12`.
 
-After SUSFS, the workflow also applies `common/hide_adb_jdwp_sockets.patch` from the same
-`kernel_patches` pin, mirroring WildKernels: it hides the `adbd`/JDWP unix sockets from app UIDs.
+After SUSFS, the workflow also applies `common/hide_adb_jdwp_sockets.patch` from the WildKernels
+pin, mirroring WildKernels: it hides the `adbd`/JDWP unix sockets from app UIDs (this can affect
+JDWP debugging from app UIDs). Its `fs/susfs.c` hunk targets an older
+`susfs_is_inode_sus_path()` and rejects on SUSFS v2.4.0, where applying it with default fuzz
+would silently place the check inside the `if (!inode->i_mapping)` guard where it is dead. The
+workflow therefore requires `--fuzz=0`, accepts only that single known reject, and applies the
+local rebased hunk `root/patches/hide_adb_jdwp_sockets_susfs_fix.patch` after the uid guard and
+before the mapping check.
 
 ### Droidspaces
 
@@ -120,13 +132,15 @@ update NoMount.
 
 To control hiding (`sus_path`, `sus_mount`, `spoof_uname`, etc.) you need the SUSFS userspace
 component: the `ksu_module_susfs` module and the `ksu_susfs` binary from susfs4ksu `v2.4.0`
-(the same commit `6205b1e`). It is installed as a regular KernelSU-Next module. Without it the
+(the same commit `6f9968f`). It is installed as a regular KernelSU-Next module. Without it the
 kernel has SUSFS, but you cannot define hiding rules.
 
 ### KernelSU manager
 
-The kernel reports version `33749` (`v3.4.2`). Install the KernelSU-Next `v3.4.2` APK from the
-official release: a different manager version may refuse to work with this kernel.
+The kernel reports version `33768` (`30000 + 3768` commits at `32cfed9`). Build the manager APK
+from the same `32cfed9` commit so its versionCode is also `33768`. The newest tag is still
+`v3.4.2`, but that tag points to an older ancestor and its release APK does not match this kernel
+versionCode; a mismatched manager may refuse to work.
 
 ### Config
 
@@ -181,7 +195,8 @@ sudo cryptsetup open --type tcrypt --veracrypt /path/to/container my_vc
 ### Post-flash checks (root stack)
 
 1. `uname -r` — the string must match the stock vermagic.
-2. KernelSU-Next Manager `v3.4.2` must show KernelSU installed and version `33749`.
+2. KernelSU-Next Manager built from commit `32cfed9` must show KernelSU installed and version
+   `33768`.
 3. Install the SUSFS `v2.4.0` module; check with `su -c 'ksu_susfs show'`.
 4. `lsmod` and `dmesg | grep -i 'disagrees about version'` — vendor modules must load without
    CRC errors. If you use NoMount, load the upstream LKM now and check `su -c 'nm'`.
