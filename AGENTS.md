@@ -12,7 +12,6 @@ here.
 | `.github/workflows/build.yml` | The whole build. Inputs, pinned `env:`, root-stack integration, config verification, packaging. |
 | `root/config.fragment` | Kernel options appended to the stock `.config` before `olddefconfig` when `enable_root` is true. |
 | `root/crypto.fragment` | Crypto options appended the same way when `enable_crypto` is true. |
-| `root/patches/fix_anon_dev_order_5.10.patch` | Local copy of the Droidspaces anon-dev numbering fix (postdates the `kernel_patches` pin). |
 | `root/patches/susfs_50_5.10.276_fix.patch` | Local rebase of the two SUSFS 50 hunks whose context changed in 5.10.276. |
 | `root/patches/hide_adb_jdwp_sockets_susfs_fix.patch` | Local rebase of the `hide_adb_jdwp_sockets.patch` `fs/susfs.c` hunk for the SUSFS v2.4.0 `susfs_is_inode_sus_path()` shape. |
 | `config/.config` | Fallback config when the stock `boot.img` is unavailable. |
@@ -41,22 +40,22 @@ commit will silently invalidate them.
 
 | Component | Repo | Pin | Why pinned |
 |---|---|---|---|
-| KernelSU-Next | `KernelSU-Next/KernelSU-Next` | `32cfed953ae8f23ad826f365c36edb3fd56417f0` (kernel version `33768`; newest tag still `v3.4.2` but it is not at the pin) | Kernel and manager versions must match; the version is derived from git history. |
-| SUSFS | `https://gitlab.com/simonpunk/susfs4ksu.git` | `6f9968f20f0afa11a21f40ed159262c3b3881c73` (`v2.4.0`, branch `gki-android12-5.10`) | Kernel patch and userspace module versions must match. |
-| SUSFS fix/extra patches | `Bouteillepleine/kernel_patches` | `bbdc053b718cf788001766a6d14865b2edbbd33c` | `next/susfs_fix_patches/v2.4.0-d76cbfa` is the set keyed to SUSFS enable patch sha256 `c4781ce4…`. |
-| Droidspaces + hide_adb patches | `WildKernels/kernel_patches` | `70c394f16d82b0f85a4f07617630d82dde6d203c` | OnePlus/SM8450 KABI fixes and `common/hide_adb_jdwp_sockets.patch`. |
+| KernelSU-Next | `KernelSU-Next/KernelSU-Next` | `5f62366c8d74fafea80c6911068fdc37b1cc7312` (kernel version `33777`; newest tag still `v3.4.2` but it is not at the pin) | Kernel and manager versions must match; the version is derived from git history. |
+| SUSFS | `https://gitlab.com/simonpunk/susfs4ksu.git` | `22cb310d506c77c81df6901724abf9fb28302690` (`v2.4.0`, branch `gki-android12-5.10`) | Kernel patch and userspace module versions must match. |
+| SUSFS fix/extra patches | `Bouteillepleine/kernel_patches` | `b07035bd70af342d40cbac42fd98d0ea56d519a7` | `next/susfs_fix_patches/v2.4.0-dda7ee7` is the set keyed to SUSFS enable patch sha256 `22707a1e…`. |
+| Droidspaces + hide_adb patches | `WildKernels/kernel_patches` | `9200df190a872d735d2c8ea41c691926bb094539` | OnePlus/SM8450 KABI fixes, `common/droidspaces/fix_anon_dev_order_5.10.patch` and `common/hide_adb_jdwp_sockets.patch`. |
 
 Derived values that must stay consistent:
 
-- KernelSU kernel version = `30000 + git rev-list --count HEAD` = **33768** at the pin
-  (`32cfed95`, 3768 commits).
+- KernelSU kernel version = `30000 + git rev-list --count HEAD` = **33777** at the pin
+  (`5f62366c`, 3777 commits).
 - KernelSU manager versionCode uses the same formula, so the manager APK must be built from the
-  same commit (`32cfed95`, versionCode `33768`). The `v3.4.2` tag is an older ancestor; do not
+  same commit (`5f62366c`, versionCode `33777`). The `v3.4.2` tag is an older ancestor; do not
   assume its release APK matches.
 - SUSFS kernel patch and the `ksu_module_susfs` / `ksu_susfs` userspace must both be `v2.4.0`
   from the pinned SUSFS tree.
 - Bouteillepleine's fix-set directory is chosen by the sha256 of
-  `kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch` (`c4781ce4…`), not only by
+  `kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch` (`22707a1e…`), not only by
   `SUSFS_VERSION`: newer SUSFS commits still report `v2.4.0`.
 
 NoMount is intentionally **not** part of this kernel. The user runs the upstream NoMount LKM
@@ -77,7 +76,9 @@ All patches are applied in `Integrate root stack` in `.github/workflows/build.ym
    There is no upstream `fix_50` for 5.10; that file only exists for `android16-6.12`.
    The current 50 patch moved `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS` filtering from
    `kernel/kallsyms.c` to compile-time `scripts/kallsyms.c` + `scripts/link-vmlinux.sh`; both
-   hunks apply cleanly on 5.10.276 and the config symbol is unchanged.
+   hunks apply cleanly on 5.10.276 and the config symbol is unchanged. The 2026-12-29 SUSFS
+   update also switched the `selinuxfs` `fake_status` accesses to `READ_ONCE`/`WRITE_ONCE`; the
+   two 5.10.276 rejects are unchanged.
    Immediately after SUSFS, apply `common/hide_adb_jdwp_sockets.patch` from the WildKernels pin.
    It needs the SUSFS files, and its `readdir.c` hunks only apply after the 50 patch, so keep this
    order. Apply it with `--fuzz=0`: its `fs/susfs.c` hunk targets an older
@@ -93,22 +94,25 @@ All patches are applied in `Integrate root stack` in `.github/workflows/build.ym
    - `fix_abi_padding_for_posix_mqueue.patch`
    - `0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch`
 
-   Then apply `root/patches/fix_anon_dev_order_5.10.patch`, a verbatim copy of
-   `common/droidspaces/fix_anon_dev_order_5.10.patch` from `kernel_patches` `14baf6a` (PR #99).
-   It gives devtmpfs and mqueue high anon dev minors (`FS_ANON_DEV_HIGH`) so enabling
-   `DEVTMPFS`/`POSIX_MQUEUE` does not shift the stock boot-time numbering of the other pseudo
-   filesystems (which breaks Play Integrity). Our stock config has both off, so the patch is
-   always applied. In `Configure kernel`, the workflow removes the high-minor flag for a
-   filesystem if the stock `boot.img` config already had it enabled (`DEVTMPFS` or
-   `POSIX_MQUEUE`). When `KERNEL_PATCHES_COMMIT` moves to a commit containing this patch, apply it
-   from `$KP/common/droidspaces/` and delete the local copy.
+   Then apply `$KP/common/droidspaces/fix_anon_dev_order_5.10.patch` from the pinned WildKernels
+   `kernel_patches` (the same file once carried locally from PR #99). It gives devtmpfs and mqueue
+   high anon dev minors (`FS_ANON_DEV_HIGH`) so enabling `DEVTMPFS`/`POSIX_MQUEUE` does not shift
+   the stock boot-time numbering of the other pseudo filesystems (which breaks Play Integrity).
+   Our stock config has both off, so the patch is always applied. In `Configure kernel`, the
+   workflow removes the high-minor flag for a filesystem if the stock `boot.img` config already had
+   it enabled (`DEVTMPFS` or `POSIX_MQUEUE`).
 3. **KernelSU-Next + SUSFS glue** — compute the sha256 of susfs4ksu's
    `kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch`, select the Bouteillepleine fix set
    whose `next/susfs_fix_patches/<set>/enable_patch.sha256` contains it (newest first, matching
    their workflow), apply the enable patch, then for every rejected file apply
    `fix_<file>.patch` with `--fuzz=0`, then `overwrite_hook_mode.patch` and `ksu_toolkit.patch`
-   with `--fuzz=0`. Do not apply `preinit_close_fd.patch` or `fastbootd_input_hook.patch`; they
-   belong to Bouteillepleine's builder stack and are already present or unrelated here.
+   with `--fuzz=0`. Then run Bouteillepleine's two SUSFS-only KernelSU repairs from the pinned
+   `scripts/` directory: `fix_susfs_selinuxfs.py` (SELinux hide switch/status wiring, answers
+   `/sys/fs/selinux/access` from `backup_sepolicy`, and makes its teardown RCU-safe) and
+   `fix_susfs_sulog.py` (captures the SU log event before the UID escape and on empty argv). They
+   do not require NoMount; the `sel_poison_ctx` branch of the SELinux script runs only when that
+   NoMount hook is present. Do not apply `preinit_close_fd.patch` or `fastbootd_input_hook.patch`;
+   they belong to Bouteillepleine's builder stack and are already present or unrelated here.
 4. **Wiring** — symlink `KernelSU-Next/kernel` to `drivers/kernelsu`; add `obj-$(CONFIG_KSU)` and the
    `source "drivers/kernelsu/Kconfig"` line before the final `endmenu`.
 5. **Config** — append `root/config.fragment`, run `olddefconfig`, then verify the symbols after
@@ -146,17 +150,21 @@ When updating SUSFS or the WildKernels `kernel_patches` pin, re-evaluate this fi
 ### Why step 3 is not a plain `patch` call
 
 SUSFS `v2.4.0` predates the current KernelSU-Next `dev`. `10_enable_susfs_for_ksu.patch`
-(sha256 `c4781ce4…`) rejects exactly these files on the pinned KSU tree:
+(sha256 `22707a1e…`) rejects exactly these files on the pinned KSU tree:
 
 `core/init.c`, `feature/kernel_umount.c`, `feature/sucompat.c`, `hook/setuid_hook.c`, `Kbuild`,
 `manager/pkg_observer.c`, `selinux/rules.c`, `supercall/dispatch.c`, `supercall/supercall.c`.
 
 Each has a matching `fix_*.patch` under Bouteillepleine's
-`next/susfs_fix_patches/v2.4.0-d76cbfa/`, selected by the enable patch sha256 (not by
-`SUSFS_VERSION` alone). If the selector finds no set, or a reject has no matching fix patch, the
-integration step must fail — do not `|| true` past it, and do not delete the reject without
-understanding it. Rejects and `.orig` files are removed only after all fixes are applied, and the
-workflow asserts none remain before deleting the `.orig` backups.
+`next/susfs_fix_patches/v2.4.0-dda7ee7/`, selected by the enable patch sha256 (not by
+`SUSFS_VERSION` alone). The older `v2.4.0-d76cbfa` set had extra `fix_selinux_hide.c.patch`,
+`fix_allowlist.c.patch` and `fix_app_profile.c.patch`; they are not needed now because the new
+enable patch applies those files cleanly (with KSU #4128/#4129/#4141, and `fix_rules.c.patch`
+moves the sepolicy hunk that otherwise lands in the wrong function). If the selector finds no set,
+or a reject has no matching fix patch, the integration step must fail — do not `|| true` past it,
+and do not delete the reject without understanding it. Rejects and `.orig` files are removed only
+after all fixes are applied, and the workflow asserts none remain before deleting the `.orig`
+backups.
 
 ## Optional crypto (`enable_crypto`)
 
@@ -227,17 +235,28 @@ When updating Bouteillepleine:
    `fastbootd_input_hook.patch`.
 4. Diff the fix patches against the previous pin and read the changes. These patches touch KSU
    internals; a silent semantic change is worse than a build failure.
-5. Update `SUSFS_FIX_PATCHES_COMMIT`.
+5. Diff `scripts/fix_susfs_selinuxfs.py` and `scripts/fix_susfs_sulog.py` and re-run the integration
+   offline against the current kernel tree; they must apply cleanly and stay free of NoMount
+   dependencies (the `sel_poison_ctx` branch remains conditional).
+6. Update `SUSFS_FIX_PATCHES_COMMIT`.
+
+The same repo also carries Bouteillepleine's NoMount-builder machinery:
+`scripts/apply_susfs_kernel.sh`, `scripts/susfs_patch_surgery.py`,
+`scripts/fix_susfs_runtime.py` and `common/_susfs/*` (`marks.patch`). This repository does not use
+that builder stack and does not apply those files. We do apply the two independent KernelSU-SUSFS
+repairs `scripts/fix_susfs_selinuxfs.py` and `scripts/fix_susfs_sulog.py`; keep them in sync when
+updating the Bouteillepleine pin (the SELinux script verifies the KSU `selinux_hide.c` shape and
+the kernel `selinuxfs.c`/`services.c` wiring, and the su-log script verifies `sucompat.c`).
 
 When updating WildKernels:
 
 1. Choose the new `WildKernels/kernel_patches` commit.
-2. Verify it still contains the three `common/droidspaces/*.patch` files used here (and remove
-   the local `root/patches/fix_anon_dev_order_5.10.patch` once the new pin carries it) and
-   `common/hide_adb_jdwp_sockets.patch`.
-3. Re-check `hide_adb_jdwp_sockets.patch` with `--fuzz=0`; remove or rebase the local
+2. Verify it still contains the three `common/droidspaces/*.patch` files used here, plus
+   `common/droidspaces/fix_anon_dev_order_5.10.patch` and `common/hide_adb_jdwp_sockets.patch`.
+3. Re-check `fix_anon_dev_order_5.10.patch` with `--fuzz=0` on the current kernel tree.
+4. Re-check `hide_adb_jdwp_sockets.patch` with `--fuzz=0`; remove or rebase the local
    `fs/susfs.c` hunk per `Local hide_adb compatibility patch (temporary)`.
-4. Update `KERNEL_PATCHES_COMMIT`.
+5. Update `KERNEL_PATCHES_COMMIT`.
 
 ### "Update NoMount"
 

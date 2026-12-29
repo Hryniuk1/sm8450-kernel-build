@@ -53,13 +53,13 @@ env:
   # and are selected by the sha256 of the SUSFS enable patch. The WildKernels
   # pin is kept for Droidspaces and hide_adb_jdwp_sockets.patch.
   KSU_NEXT_REPO: KernelSU-Next/KernelSU-Next
-  KSU_NEXT_COMMIT: 32cfed953ae8f23ad826f365c36edb3fd56417f0
+  KSU_NEXT_COMMIT: 5f62366c8d74fafea80c6911068fdc37b1cc7312
   SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu.git
-  SUSFS_COMMIT: 6f9968f20f0afa11a21f40ed159262c3b3881c73
+  SUSFS_COMMIT: 22cb310d506c77c81df6901724abf9fb28302690
   KERNEL_PATCHES_REPO: WildKernels/kernel_patches
-  KERNEL_PATCHES_COMMIT: 70c394f16d82b0f85a4f07617630d82dde6d203c
+  KERNEL_PATCHES_COMMIT: 9200df190a872d735d2c8ea41c691926bb094539
   SUSFS_FIX_PATCHES_REPO: Bouteillepleine/kernel_patches
-  SUSFS_FIX_PATCHES_COMMIT: bbdc053b718cf788001766a6d14865b2edbbd33c
+  SUSFS_FIX_PATCHES_COMMIT: b07035bd70af342d40cbac42fd98d0ea56d519a7
 
 jobs:
   build:
@@ -396,15 +396,14 @@ jobs:
             echo "droidspaces: $p"
           done
 
-          # WildKernels PR #99 (kernel_patches 14baf6a): our stock config has
-          # DEVTMPFS and POSIX_MQUEUE off, but Droidspaces enables them. Without
-          # this patch devtmpfs/mqueue take anon dev minors before the other
-          # pseudo filesystems, shifting their stock numbers and breaking Play
-          # Integrity. It postdates the kernel_patches pin above, so it is
-          # carried locally and applied verbatim.
+          # Our stock config has DEVTMPFS and POSIX_MQUEUE off, but Droidspaces
+          # enables them. Without this patch devtmpfs/mqueue take anon dev minors
+          # before the other pseudo filesystems, shifting their stock numbers
+          # and breaking Play Integrity. The pinned kernel_patches carries the
+          # patch now, so apply it verbatim.
           patch -d "$K" -p1 --forward --batch --fuzz=0 \
-            < "$PWD/root/patches/fix_anon_dev_order_5.10.patch"
-          echo "droidspaces: fix_anon_dev_order_5.10.patch (local)"
+            < "$KP/common/droidspaces/fix_anon_dev_order_5.10.patch"
+          echo "droidspaces: fix_anon_dev_order_5.10.patch"
 
           # ---- 3. KernelSU-Next + SUSFS glue ----
           # Bouteillepleine's fix sets keep the SUSFS_VERSION name (still
@@ -448,6 +447,19 @@ jobs:
               echo "susfs extra: $extra"
             done
           )
+
+          # Bouteillepleine's SUSFS-only KernelSU/SUSFS repairs. They are
+          # independent of NoMount: the sel_poison_ctx branch of
+          # fix_susfs_selinuxfs.py is skipped when the tree has no NoMount hook.
+          # It keeps the SELinux hide switch/status wiring correct and answers
+          # /sys/fs/selinux/access from the stock backup sepolicy (with RCU
+          # teardown); fix_susfs_sulog.py captures the SU log event before the
+          # UID escape and does not lose it on an empty argv.
+          python3 -I "$FIXKP/scripts/fix_susfs_selinuxfs.py" \
+            "$K" "$K/KernelSU-Next"
+          echo "susfs fix: fix_susfs_selinuxfs.py"
+          python3 -I "$FIXKP/scripts/fix_susfs_sulog.py" "$K/KernelSU-Next"
+          echo "susfs fix: fix_susfs_sulog.py"
 
           # No rejects/backups may survive into the build.
           if [ -n "$(find "$K" -name '*.rej' -print -quit)" ]; then
@@ -654,7 +666,7 @@ jobs:
           echo "stock vermagic: ${stock_ver:-<unknown>}"
 
           # ---- keep stock anon dev numbering ---------------------------
-          # The local Droidspaces anon-dev patch moves devtmpfs/mqueue to high
+          # The Droidspaces anon-dev patch moves devtmpfs/mqueue to high
           # anon dev minors so they do not shift the boot-time numbering of
           # other pseudo filesystems. If stock already enabled one of them,
           # that numbering was already part of stock; leave it alone.

@@ -68,10 +68,10 @@ With `enable_root = true` (the default) the kernel gets these pinned components:
 
 | Component | Source | Pin |
 |---|---|---|
-| KernelSU-Next | `KernelSU-Next/KernelSU-Next`, branch `dev` | `32cfed9` (kernel/manager version `33768`) |
-| SUSFS | `susfs4ksu`, branch `gki-android12-5.10` | `6f9968f` (`v2.4.0`) |
-| SUSFS fix/extra patches | `Bouteillepleine/kernel_patches` | `bbdc053` (fix set `v2.4.0-d76cbfa`) |
-| Droidspaces + `hide_adb` | `WildKernels/kernel_patches` | `70c394f` (Droidspaces set for `sm8450/sm8475` + `android12-5.10`) |
+| KernelSU-Next | `KernelSU-Next/KernelSU-Next`, branch `dev` | `5f62366c` (kernel/manager version `33777`) |
+| SUSFS | `susfs4ksu`, branch `gki-android12-5.10` | `22cb310d` (`v2.4.0`) |
+| SUSFS fix/extra patches | `Bouteillepleine/kernel_patches` | `b07035b` (fix set `v2.4.0-dda7ee7`) |
+| Droidspaces + `hide_adb` | `WildKernels/kernel_patches` | `9200df1` (Droidspaces set for `sm8450/sm8475` + `android12-5.10`) |
 
 NoMount is **not** built into this kernel. Use the upstream NoMount LKM from
 `maxsteeel/nomount` and load it separately; this keeps the kernel side minimal and lets NoMount
@@ -88,12 +88,19 @@ SUSFS `v2.4.0` was written against an older KernelSU-Next. On the official `dev`
 `10_enable_susfs_for_ksu.patch` patch rejects 9 files: `init.c`, `kernel_umount.c`,
 `sucompat.c`, `setuid_hook.c`, `Kbuild`, `pkg_observer.c`, `rules.c`, `dispatch.c`,
 `supercall.c`. For each of them there is a matching `fix_*.patch` in Bouteillepleine's
-`next/susfs_fix_patches/v2.4.0-d76cbfa/`, plus `overwrite_hook_mode.patch` and
+`next/susfs_fix_patches/v2.4.0-dda7ee7/`, plus `overwrite_hook_mode.patch` and
 `ksu_toolkit.patch`. Without them the tree either does not build or loses SUSFS functionality.
 
 The fix set is selected by the sha256 of SUSFS's `10_enable_susfs_for_ksu.patch`, not only by
 `SUSFS_VERSION` (newer SUSFS commits still report `v2.4.0`). If no set matches or a rejected file
 has no fix patch, the build fails instead of ignoring the reject.
+
+After the KSU/SUSFS glue, the workflow also runs Bouteillepleine's two SUSFS-only repairs from the
+same pin: `scripts/fix_susfs_selinuxfs.py` (keeps the KernelSU "Hide SELinux modification" switch
+and status handlers wired, answers `/sys/fs/selinux/access` from the stock `backup_sepolicy`, and
+makes the backup teardown RCU-safe) and `scripts/fix_susfs_sulog.py` (records the SU log event
+before the UID escape and when `argv` is empty). They do not require NoMount; the script's NoMount
+`sel_poison_ctx` branch is skipped in this tree.
 
 The `50_add_susfs_in_gki-android12-5.10.patch` patch targets 5.10.269. On 5.10.276 two hunks
 have stale context (`clone_mnt()` clears `MNT_UMOUNT`, `vfs_statx()` gained a `vfs_getattr()`
@@ -118,9 +125,9 @@ For `sm8450`/`sm8475` + `android12-5.10`, WildKernels applies exactly three patc
 - `fix_sysvipc_kabi_bypass_a16-6.12_below.patch` — enables `SYSVIPC` without breaking module CRCs;
 - `fix_abi_padding_for_posix_mqueue.patch` — preserves the `user_struct` layout with `POSIX_MQUEUE`;
 - `0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch` — fixes the `oplus_bsp_midas` panic;
-- `fix_anon_dev_order_5.10.patch` — kept locally (from `kernel_patches` PR #99); gives devtmpfs and
-  mqueue high anon-dev minors so enabling the DS configs leaves the stock boot-time numbering of
-  the other pseudo filesystems unchanged and does not break Play Integrity.
+- `fix_anon_dev_order_5.10.patch` — from the pinned `kernel_patches`; gives devtmpfs and mqueue
+  high anon-dev minors so enabling the DS configs leaves the stock boot-time numbering of the
+  other pseudo filesystems unchanged and does not break Play Integrity.
 
 ### NoMount
 
@@ -132,13 +139,13 @@ update NoMount.
 
 To control hiding (`sus_path`, `sus_mount`, `spoof_uname`, etc.) you need the SUSFS userspace
 component: the `ksu_module_susfs` module and the `ksu_susfs` binary from susfs4ksu `v2.4.0`
-(the same commit `6f9968f`). It is installed as a regular KernelSU-Next module. Without it the
+(the same commit `22cb310d`). It is installed as a regular KernelSU-Next module. Without it the
 kernel has SUSFS, but you cannot define hiding rules.
 
 ### KernelSU manager
 
-The kernel reports version `33768` (`30000 + 3768` commits at `32cfed9`). Build the manager APK
-from the same `32cfed9` commit so its versionCode is also `33768`. The newest tag is still
+The kernel reports version `33777` (`30000 + 3777` commits at `5f62366c`). Build the manager APK
+from the same `5f62366c` commit so its versionCode is also `33777`. The newest tag is still
 `v3.4.2`, but that tag points to an older ancestor and its release APK does not match this kernel
 versionCode; a mismatched manager may refuse to work.
 
@@ -195,8 +202,8 @@ sudo cryptsetup open --type tcrypt --veracrypt /path/to/container my_vc
 ### Post-flash checks (root stack)
 
 1. `uname -r` — the string must match the stock vermagic.
-2. KernelSU-Next Manager built from commit `32cfed9` must show KernelSU installed and version
-   `33768`.
+2. KernelSU-Next Manager built from commit `5f62366c` must show KernelSU installed and version
+   `33777`.
 3. Install the SUSFS `v2.4.0` module; check with `su -c 'ksu_susfs show'`.
 4. `lsmod` and `dmesg | grep -i 'disagrees about version'` — vendor modules must load without
    CRC errors. If you use NoMount, load the upstream LKM now and check `su -c 'nm'`.
